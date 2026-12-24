@@ -40,7 +40,7 @@ def dim_code(pc, get, k, fine=False):
 # --- the custom DDC command E0 (--cmd): level and LED current in one 16-bit number, level x 256 + current. 0 = normal brightness.
 # work = "send to the LED driver" function that runs on every backlight update, room = a menu page that nothing in the firmware uses,
 # var = two bytes of RAM that nothing else uses, cleared at every start; st = 12 more
-# --- E1: light value level x current (5100 = original minimum), the monitor fades there by itself. 0 = fade back to normal brightness.
+# --- E1: light value level x current (5100 = original minimum), the monitor fades there by itself. 0 = fade back to normal brightness, 1 to 19 = dark.
 # One update (20 ms) sends only one number to the LED driver, so the fade changes only one of the two per update.
 CMD, FADE, MAX = 0xe0, 0xe1, 109 * 255                  # level x current may not exceed the original SDR maximum
 X = {'27GP95R': dict(set=0x2a1b0e, get=0x2a203d, sum=0x2a0a1a, work=0x2dc623, room=0x2c19fa, size=1714, var=0x53e71e, st=0x53f564),
@@ -89,7 +89,7 @@ class Asm:
     def code(s): return b''.join(f(pc).to_bytes(n, 'big') for pc, n, f in s.items)
 def cmd_code(x):
     a = Asm(x['room']); hi, lo = x['var'] + 0x8000 >> 16, x['var'] & 0xffff; assert lo % 2 == 0 and x['st'] % 4 == 0
-    T, A, PEND, I = 0, 2, 4, 8                                                  # st: wanted light, 0 off / 1 new / 2 running, next current, light now
+    T, A, PEND, PH, I = 0, 2, 4, 6, 8                                                  # st: wanted light, 0 off / 1 new / 2 running, next current, light now
     a.movi(3, 0); a.ret()                                                       # the unused page itself, now does nothing
     a.at('set')                                                                 # r3 = message: [3] code, [4] high byte, [5] low byte
     a.lbz(7, 3, 3); a.ori(6, 0, CMD); a.beq(7, 6, 'pair'); a.ori(6, 0, FADE); a.beq(7, 6, 'light'); a.j(x['set'])
@@ -99,8 +99,7 @@ def cmd_code(x):
     a.at('setend'); a.ret()
     a.at('light')
     a.lbz(6, 4, 3); a.lbz(5, 5, 3); a.slli(6, 6, 8); a.add(6, 5); a.ori(4, 0, MAX); a.bgtu(6, 4, 'setend')
-    a.beq(6, 0, 'lset'); a.ori(4, 0, 20); a.bleu(4, 6, 'lset'); a.mov(6, 4)
-    a.at('lset'); a.addr(4, x['st']); a.sh(T, 4, 6); a.ori(5, 0, 1); a.sh(A, 4, 5); a.ret()
+    a.addr(4, x['st']); a.sh(T, 4, 6); a.ori(5, 0, 1); a.sh(A, 4, 5); a.ret()
     a.at('get')                                                                 # r3 = message, r4 = answer; returns its length like the original
     a.lbz(7, 3, 3); a.ori(6, 0, CMD); a.beq(7, 6, 'gpair'); a.ori(6, 0, FADE); a.beq(7, 6, 'glight'); a.j(x['get'])
     a.at('gpair'); a.movhi(7, hi); a.lhz(7, lo, 7); a.beq(0, 0, 'mine')
@@ -120,57 +119,69 @@ def cmd_code(x):
     a.at('loop'); a.lhz(7, 0x1a2, 4); a.beqz(7, 'next'); a.sh(0x1a2, 4, 6)      # a zone that is off stays off
     a.at('next'); a.addi(4, 4, 2); a.addi(5, 5, -1); a.bnez(5, 'loop')
     a.at('oldwork'); a.j(x['work'])
-    # --- one step of the fade. r10 = st, r11 level, r12 current, r13 light now, r14/r15 = original level/current, r8 = wanted light
+    # --- one step of the fade. r10 = st, r11 level, r12 current, r13 light now, r14/r15 = level/current to reach, r16 = that light
     out = lambda: a.beq(0, 0, 'out')
     a.at('fade'); a.lhz(5, 0x1a0, 3); a.beqz(5, 'oldwork'); a.mov(4, 3)
     a.at('zl'); a.lhz(6, 0x1a2, 4); a.bnez(6, 'zf'); a.addi(4, 4, 2); a.addi(5, 5, -1); a.bnez(5, 'zl'); a.j(x['work'])        # backlight off
     a.at('zf'); a.addi(1, 1, -36)
     for k in range(9): a.sw(4 * k, 1, 10 + k)
     a.addr(10, x['st']); a.mov(14, 6); a.lbz(15, 0x21c, 3); a.ori(4, 0, 1); a.bne(7, 4, 'run')
-    a.ori(4, 0, 2); a.sh(A, 10, 4); a.sh(PEND, 10, 0); a.lhz(11, 0xdc, 3); a.lbz(12, 0x199, 3); a.mul(13, 11, 12); a.beq(0, 0, 'go')    # start from what is lit now
+    a.sh(PH, 10, 4); a.ori(4, 0, 2); a.sh(A, 10, 4); a.sh(PEND, 10, 0); a.lhz(11, 0xdc, 3); a.lbz(12, 0x199, 3); a.mul(13, 11, 12); a.beq(0, 0, 'go')    # start from what is lit now
     a.at('run'); a.movhi(7, hi); a.lhz(12, lo, 7); a.srli(11, 12, 8); a.andi(12, 12, 255); a.lwz(13, I, 10)
     a.at('go'); a.lhz(7, PEND, 10); a.beqz(7, 'np'); a.mov(12, 7); a.sh(PEND, 10, 0); out()        # level was lowered, now raise the current
-    a.at('np'); a.lhz(8, T, 10); a.bnez(8, 'hp'); a.mul(8, 14, 15)
-    a.at('hp'); a.bne(12, 0, 'lit'); a.beq(8, 0, 'fin')
-    a.ori(4, 0, 20); a.beq(11, 4, 'c1'); a.mov(11, 4); out()                    # from dark: level first, then current 1
+    # the pair to reach: full current from the original minimum up (like the original), level 20 and less current below it
+    a.at('np'); a.lhz(18, T, 10); a.beq(18, 0, 'have'); a.ori(14, 0, 20); a.movi(15, 0); a.bgtu(14, 18, 'have')
+    a.ori(4, 0, 5100); a.bgtu(4, 18, 'dim')
+    a.ori(5, 0, 255); a.mov(14, 18); a.addi(14, 14, 127); a.addi(14, 14, 127); a.divu(14, 14, 5); a.srli(15, 14, 1); a.add(15, 18); a.divu(15, 15, 14); a.bleu(15, 5, 'have'); a.mov(15, 5); a.beq(0, 0, 'have')
+    a.at('dim'); a.ori(4, 0, 20); a.divu(15, 18, 4); a.srli(14, 15, 1); a.add(14, 18); a.divu(14, 14, 15)
+    a.at('have'); a.movi(8, 0); a.bne(15, 0, 'h1'); a.movi(8, 1)                # r8 = 1: it shall be dark
+    a.at('h1'); a.bne(12, 0, 'lit'); a.beq(8, 0, 'wake')
+    a.beq(11, 14, 'd1'); a.mov(11, 14); out()
+    a.at('d1'); a.beq(18, 0, 'done'); out()
+    a.at('wake'); a.ori(4, 0, 20); a.beq(11, 4, 'c1'); a.mov(11, 4); out()      # from dark: level first, then current 1
     a.at('c1'); a.ori(12, 0, 1); a.ori(13, 0, 20); out()
-    a.at('lit'); a.mov(16, 8); a.ori(4, 0, 20); a.bgtu(16, 4, 'g'); a.mov(16, 4)            # r16 = goal, at least 20
-    a.at('g'); a.movi(17, 0); a.beq(13, 16, 'q'); a.srli(4, 13, 4); a.addi(4, 4, 1); a.bgtu(13, 16, 'fall')     # r17 = 0 there, 1 rising, 2 dimming
-    a.movi(17, 1); a.add(13, 4); a.bleu(13, 16, 'q'); a.mov(13, 16); a.beq(0, 0, 'q')         # light now: 1/16 closer to the goal
-    a.at('fall'); a.movi(17, 2); a.sub(13, 13, 4); a.bgtu(13, 16, 'q'); a.mov(13, 16)
-    a.at('q'); a.srli(6, 12, 1); a.add(6, 13); a.divu(6, 6, 12)                 # r6 = level that gives this light with the present current
-    a.srli(4, 12, 4); a.bnez(4, 's1'); a.ori(4, 0, 1); a.at('s1')               # r4 = step for the current
-    a.bne(17, 0, 'move'); a.lhz(7, T, 10); a.bne(7, 0, 'move'); a.beq(8, 0, 'move'); a.beq(12, 15, 'fin')
-    a.bgtu(12, 15, 'wdown')                                                     # going back to normal: walk to the original current at the same light
-    a.mov(7, 12); a.add(7, 4); a.bleu(7, 15, 'raise'); a.mov(7, 15); a.beq(0, 0, 'raise')
-    a.at('wdown'); a.ori(5, 0, 255); a.bgtu(6, 5, 'wd2'); a.bleu(6, 11, 'wd2'); a.mov(11, 6); out()
-    a.at('wd2'); a.sub(12, 12, 4); a.bgtu(12, 15, 'out'); a.mov(12, 15); out()
-    a.at('move'); a.mul(5, 11, 12); a.bgtu(5, 13, 'ahead')                      # rule: rising never lowers a number, dimming never raises one, if possible
-    a.ori(7, 0, 2); a.beq(17, 7, 'noup')
-    a.mov(7, 12); a.add(7, 4); a.ori(18, 0, 255); a.bleu(7, 18, 'u1'); a.mov(7, 18)           # r7 = next current
-    a.at('u1'); a.mov(5, 16); a.addi(5, 5, 127); a.addi(5, 5, 127); a.divu(5, 5, 18); a.bgtu(5, 7, 'u2'); a.mov(5, 7)
-    a.at('u2'); a.divu(5, 16, 5); a.bleu(5, 18, 'u3'); a.mov(5, 18)             # r5 = level the goal will need with the final current
-    a.at('u3'); a.beq(12, 18, 'noup'); a.mul(18, 12, 18); a.bleu(16, 18, 'u4'); a.bgtu(6, 5, 'doup')
-    a.at('u4'); a.lhz(18, T, 10); a.bne(18, 0, 'noup'); a.bleu(15, 12, 'noup'); a.bgtu(11, 5, 'noup'); a.bleu(6, 11, 'noup')    # back to normal: prefer the current
-    a.at('doup'); a.bgtu(11, 5, 'low'); a.mov(12, 7); a.mul(5, 11, 12); a.bleu(5, 13, 'out'); a.add(13, 5); a.srli(13, 13, 1); out()
-    a.at('low'); a.mov(11, 5); a.sh(PEND, 10, 7); out()                         # cannot be avoided: lower the level, raise the current next time
-    a.at('noup'); a.ori(5, 0, 255); a.bleu(6, 5, 'n1'); a.mov(6, 5)
-    a.at('n1'); a.ori(5, 0, 2); a.bne(17, 5, 't3'); a.bleu(6, 11, 't3')
-    a.ori(5, 0, 40); a.bleu(5, 16, 'out'); a.bleu(16, 11, 'out'); a.bleu(6, 16, 't3'); a.mov(6, 16); a.beq(0, 0, 't3')
-    a.at('ahead'); a.ori(7, 0, 1); a.beq(17, 7, 'out'); a.bleu(12, 7, 't3'); a.sub(7, 12, 4)      # r7 = next lower current
-    a.ori(5, 0, 20); a.bgtu(5, 6, 'dodn'); a.ori(5, 0, 40); a.bleu(5, 16, 'a1'); a.bgtu(16, 11, 'dodn')
-    a.at('a1'); a.mul(5, 11, 7); a.bgtu(16, 5, 't3'); a.ori(5, 0, 100); a.bleu(5, 6, 'a2'); a.mul(5, 5, 12); a.bgtu(5, 16, 'dodn')
-    a.at('a2'); a.lhz(5, T, 10); a.bne(5, 0, 't3'); a.bleu(12, 15, 't3')
-    a.at('dodn'); a.mov(12, 7); a.mul(5, 11, 12); a.bleu(13, 5, 'out'); a.add(13, 5); a.srli(13, 13, 1); a.bgtu(13, 16, 'out'); a.mov(13, 16); out()
-    a.at('t3'); a.beq(11, 6, 't4'); a.mov(11, 6); out()
-    a.at('t4'); a.bne(8, 0, 'out'); a.ori(5, 0, 20); a.bne(13, 5, 'out'); a.movi(12, 0); out()     # original is dark: finally current 0
-    a.at('fin'); a.bne(11, 14, 'f1'); a.bne(12, 15, 'out')
-    a.sh(A, 10, 0); a.movhi(7, hi); a.sh(lo, 7, 0)                              # same as the original now: finished
+    a.at('lit'); a.beq(8, 0, 'l1'); a.ori(14, 0, 20); a.ori(15, 0, 1)           # to dark: first to the lowest light
+    a.at('l1'); a.mul(16, 14, 15); a.movi(17, 0); a.beq(13, 16, 'l3'); a.srli(4, 13, 4); a.addi(4, 4, 1); a.bgtu(13, 16, 'fall')     # r17 = 0 there, 1 rising, 2 dimming
+    a.movi(17, 1); a.add(13, 4); a.bleu(13, 16, 'l3'); a.mov(13, 16); a.beq(0, 0, 'l3')       # light now: 1/16 closer to the goal
+    a.at('fall'); a.movi(17, 2); a.sub(13, 13, 4); a.bgtu(13, 16, 'l3'); a.mov(13, 16)
+    a.at('l3'); a.bne(11, 14, 'l4'); a.bne(12, 15, 'l4'); a.mov(13, 16); a.beq(8, 0, 'l5'); a.movi(12, 0); out()
+    a.at('l5'); a.beq(18, 0, 'done'); out()
+    a.at('l4'); a.lhz(7, PH, 10); a.ori(4, 0, 1); a.sub(7, 4, 7); a.sh(PH, 10, 7)             # r7 = every other time
+    a.bgtu(15, 12, 'o1'); a.beq(12, 15, 'move'); a.bleu(14, 11, 'move'); a.beq(0, 0, 'opp')
+    a.at('o1'); a.bleu(11, 14, 'move')
+    a.at('opp')                                                                 # level and current have to go in opposite directions
+    a.bne(13, 16, 'creep'); a.beq(18, 0, 'creep'); a.ori(4, 0, 16); a.bleu(4, 12, 'creep')    # small current and arrived: another pair with the same light is fine
+    a.srli(5, 12, 1); a.add(5, 16); a.divu(5, 5, 12); a.ori(4, 0, 20); a.bgtu(4, 5, 'creep'); a.ori(4, 0, 40); a.bgtu(5, 4, 'creep'); a.mov(11, 5); out()
+    a.at('creep'); a.ori(4, 0, 8); a.bgtu(4, 12, 'move'); a.beq(7, 0, 'move'); a.beq(17, 0, 'doc')            # the level creeps while the current does the work
+    a.bgtu(15, 12, 'cu'); a.ori(4, 0, 2); a.bne(17, 4, 'move'); a.sub(5, 14, 11); a.bleu(5, 4, 'move'); a.beq(0, 0, 'doc')
+    a.at('cu'); a.ori(4, 0, 1); a.bne(17, 4, 'move')
+    a.at('doc'); a.bgtu(14, 11, 'lup'); a.addi(11, 11, -1); out()
+    a.at('lup'); a.addi(11, 11, 1); out()
+    a.at('move'); a.mul(7, 11, 12); a.bgtu(7, 13, 'less')
+    a.bleu(15, 12, 'r2'); a.divu(5, 13, 11); a.mov(4, 12); a.addi(4, 4, 1); a.bgtu(5, 4, 'ra'); a.mov(5, 4)   # brighter: current first
+    a.at('ra'); a.bleu(5, 15, 'rb'); a.mov(5, 15)
+    a.at('rb'); a.mul(6, 11, 5); a.bleu(6, 16, 'rok'); a.bleu(6, 13, 'rok'); a.bne(13, 16, 'out')
+    a.divu(6, 16, 5); a.bgtu(11, 6, 'n1'); a.mov(11, 14); a.beq(0, 0, 'n2')      # cannot be avoided: level down, then current up
+    a.at('n1'); a.mov(11, 6); a.bgtu(11, 14, 'n2'); a.mov(11, 14)
+    a.at('n2'); a.sh(PEND, 10, 5); out()
+    a.at('rok'); a.mov(12, 5); a.bleu(6, 13, 'out'); a.add(13, 6); a.srli(13, 13, 1); out()
+    a.at('r2'); a.bleu(14, 11, 'r3'); a.divu(5, 13, 12); a.mov(4, 11); a.addi(4, 4, 1); a.bgtu(5, 4, 'rc'); a.mov(5, 4)       # then the level
+    a.at('rc'); a.bleu(5, 14, 'rd'); a.mov(5, 14)
+    a.at('rd'); a.mov(11, 5); out()
+    a.at('r3'); a.bne(12, 15, 'r4'); a.mov(11, 14); out()
+    a.at('r4'); a.bne(7, 13, 'out')
+    a.at('less'); a.bleu(11, 14, 'f2'); a.bleu(15, 12, 'fl'); a.ori(4, 0, 2); a.bne(17, 4, 'f2')              # darker: level first
+    a.at('fl'); a.mov(5, 13); a.add(5, 12); a.addi(5, 5, -1); a.divu(5, 5, 12); a.mov(4, 11); a.addi(4, 4, -1); a.bleu(5, 4, 'fa'); a.mov(5, 4)
+    a.at('fa'); a.bgtu(5, 14, 'fb'); a.mov(5, 14)
+    a.at('fb'); a.mov(11, 5); out()
+    a.at('f2'); a.bleu(12, 15, 'out'); a.mov(5, 13); a.add(5, 11); a.addi(5, 5, -1); a.divu(5, 5, 11); a.mov(4, 12); a.addi(4, 4, -1); a.bleu(5, 4, 'fc'); a.mov(5, 4)     # then the current
+    a.at('fc'); a.bgtu(5, 15, 'fd'); a.mov(5, 15)
+    a.at('fd'); a.mul(6, 11, 5); a.bleu(16, 6, 'fok'); a.bleu(13, 6, 'fok'); a.bne(13, 16, 'out')
+    a.at('fok'); a.mov(12, 5); a.bleu(13, 6, 'out'); a.add(13, 6); a.srli(13, 13, 1); a.bgtu(13, 16, 'out'); a.mov(13, 16); out()
+    a.at('done')                                                                # same as the original now: finished
+    a.sh(A, 10, 0); a.movhi(7, hi); a.sh(lo, 7, 0)
     for k in range(9): a.lwz(10 + k, 4 * k, 1)
     a.addi(1, 1, 36); a.j(x['work'])
-    a.at('f1'); a.mov(11, 14); out()
-    a.at('raise'); a.srli(5, 7, 1); a.add(5, 13); a.divu(5, 5, 7); a.ori(4, 0, 255); a.bleu(5, 4, 'r1'); a.mov(5, 4)      # lower the level now, raise the current next time
-    a.at('r1'); a.mov(11, 5); a.sh(PEND, 10, 7)
     a.at('out'); a.sw(I, 10, 13); a.slli(7, 11, 8); a.add(7, 12); a.movhi(4, hi); a.sh(lo, 4, 7); a.mov(6, 11); a.mov(5, 12)
     for k in range(9): a.lwz(10 + k, 4 * k, 1)
     a.addi(1, 1, 36); a.j(a.lab['use'])

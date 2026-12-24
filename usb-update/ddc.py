@@ -33,7 +33,7 @@ def monitors():
         if not s: return
         p = io.IORegistryEntryCreateCFProperty(s, k, None, 0); b = C.create_string_buffer(64)
         if p and cf.CFStringGetCString(p, b, 64, 0x08000100) and b.value == b'External': yield L.Monitor(AV(s))
-HAS_CMD = {(4, 15), (4, 8)}
+HAS_CMD = {(4, 14), (4, 11), (4, 15), (4, 8)}; NO_DARK = {(4, 15), (4, 8)}       # the first fade version: light command 1 means 0.4%, not dark
 def send(m, code, v, wait=.2):
     q = bytes([0x51, 0x84, 3, code, v >> 8, v & 255]); c = 0x6e
     for x in q: c ^= x
@@ -52,7 +52,8 @@ def set_pair(m, l, n):
     if (l, n) != (0, 0) and not (20 <= l <= 255 and 0 <= n <= 255 and l * n <= TOP): raise L.Err('level 20-255, current 0-255, level x current at most %d' % TOP)
     put(m, PAIR, l << 8 | n)
 def set_dark(m, limit=6):
-    """fade to the lowest light, then LED current 0. The firmware's own light command cannot do that: 0 means "normal" there"""
+    if tuple(quick(m, 0xC9)) not in NO_DARK: put(m, LIGHT, 1); return 0      # the monitor does it all
+    # first fade version: fade to the lowest light, then LED current 0
     l, n = quick(m, PAIR)
     if l and n == 0: return 0                                               # dark already
     if l or quick(m, 0x10)[1]:                                              # not when normal brightness is 0: that is dark, it would light up first

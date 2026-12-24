@@ -59,7 +59,7 @@ def run(dump, ver, pkg, **k):
     try: m.enter(); L.flash(m, img, tag, lambda x: None)
     except L.Err as e: err = str(e)
     return F, s, img, tag, err
-P95, P950 = 'MODEL_27GP95R_SV4.15_DV39_MIN20_FADE0.zip', 'MODEL_27GP950_SV4.08_DV51_NV6.07_MIN20_FADE0.zip'; A = 0x800000; B = 0x9a0000
+P95, P950 = 'MODEL_27GP95R_SV4.14_DV39_MIN20_FADE0.zip', 'MODEL_27GP950_SV4.11_DV51_NV6.07_MIN20_FADE0.zip'; A = 0x800000; B = 0x9a0000
 def good(dump, ver, pkg, want):
     F, s, img, tag, err = run(dump, ver, pkg); assert err is None, err; assert tag == want == s.f[0x10000]
     assert s.f[A:B] == img[0x10000:0x1b0000] and s.f[:0x10000] == F[:0x10000] and s.f[0x11000:A] == F[0x11000:A] and s.f[B:] == F[B:]

@@ -274,19 +274,19 @@ entry: panel type 5, LM270WR8-SSA1. The configuration word `0287` >> 7 = 5 selec
 - `make_package.py --dim K` replaces 26 bytes there (`2da63e` / `2da5f8`): current = K + 8 x brightness, at most 255.
 - With local dimming active the firmware itself can use 0 as the lowest level.
 - `--fine` uses current = brightness x brightness instead (255 from brightness 16). Starts and runs on the 27GP95R.
-- **Own DDC/CI commands (`--cmd`), on both monitors since 2026-12-24 (27GP95R 4.15, 27GP950 4.08).** Command `52` is unchanged.
-  - **`E1` = light, the monitor fades by itself.** Value = level x current, 20 to 27795 (5100 = original minimum, 27795 = original SDR maximum); 0 = fade
-    back to normal brightness. Get returns the wanted value.
+- **Own DDC/CI commands (`--cmd`), on both monitors since 2026-12-24 (27GP95R 4.14, 27GP950 still the first version 4.08).** Command `52` is unchanged.
+  - **`E1` = light, the monitor fades by itself.** Value = level x current, 20 to 27795 (5100 = original minimum, 27795 = original SDR maximum); 1 to 19 = dark;
+    0 = fade back to normal brightness. Get returns the wanted value. (First version, 4.15 / 4.08: 1 to 19 count as 20.)
   - `E0` = both numbers at once without a fade: level x 256 + LED current, 0 = normal brightness. Get returns what is shown now, so it can be used to watch a fade.
-  - `ddc.py light 0` needs both: `E1` cannot mean dark (0 = normal, 1 to 19 count as 20), so the Mac fades to 20 with `E1`, then sends `E0` = level 20, current 0.
   - Values above the SDR maximum are ignored. Zones the firmware switched off stay off. All forgotten when the power goes.
   - **Why a fade:** the backlight update runs every 20 ms and sends one number per run, level first. When both change at once, new level x old current is lit
     for 20 ms (100% -> 1% passed through 255%). The fade changes only one number per update, about 1/16 of the light per step.
-  - **Rule (second version, the first one dipped at 4% -> 40%):** rising never lowers a number, dimming never raises one. At current 1-4 a rise therefore goes in
-    visible steps (x2, x1.5 ...) instead of dips. Not avoidable: goals just above level 255 x present current, and `off`, which walks to the firmware's own pair
-    at the same light with a ripple of about 5% (more at low current).
-  - Simulated, 10000 random changes: 0.6% move more than 5% the wrong way (first version 71%); typically 0.9 s, at most 2.4 s; the end value is within 2.5%.
-  - The code (1067 bytes, `cmd_code` in `make_package.py`) replaces an unused menu page at `2c19fa` (27GP95R) / `2c19ac` (27GP950); the 5 calls of the
+  - **Which pair (27GP95R 4.14 / 27GP950 4.11, the owner's idea):** from 5100 up the current is full (243 to 255, trimmed for values between two levels) and the level
+    does the rest, like the original. Below, the level is 20 (up to 39 at very low light) and the current does the rest. So both numbers normally move in the same
+    direction, one after the other, and `off` needs no detour: the firmware's own pairs lie on the same line.
+  - Simulated against the first version: wrong-way movement over 5% on `off` 0.7% of cases instead of 58%; on other changes 3% instead of 0.6%, nearly all of them
+    below 2% light; the same value ends on the same pair (first version: up to 30 different ones). Price: about 850 different values, steps up to 5% below 20%.
+  - The code (1164 bytes, `cmd_code` in `make_package.py`) replaces an unused menu page at `2c19fa` (27GP95R) / `2c19ac` (27GP950); the 5 calls of the
     original Set, Get and "send to LED driver" functions go through it. RAM: `53e71e` and `53f564`-`53f56f` / `54076e` and `5415b4`-`5415bf`, used by nothing else, cleared at every start.
   - Still unused as Set and Get codes on both models: `E3 EC ED EE F1 F2 F3 FC FD FF`.
 - **The LED driver link is 8-bit.** `FUN_00242906` (27GP95R) sends only the low byte of each number, 30 bytes per packet, so a larger current

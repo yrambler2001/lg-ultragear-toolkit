@@ -3,9 +3,9 @@
 How to install the patch, control the light and make a dump is in the [main README](../README.md). This file has the rest.
 
 ## State (2026-12-24)
-- **27GP95R:** `..SV4.15..MIN20_FADE0` in bank B, original 4.02 in bank A. Written through the RP2040 (`../pico-flasher`), because an earlier build had
+- **27GP95R:** `..SV4.14..MIN20_FADE0` in bank B, original 4.02 in bank A. Written through the RP2040 (`../pico-flasher`), because an earlier build had
   stopped the monitor from starting. Fades checked by the owner and over the video cable.
-- **27GP950:** `..SV4.08..MIN20_FADE0` in bank B, original 4.07 in bank A. Written over USB with the code of `patch.py --cmd` (48 seconds per block). Fades
+- **27GP950:** `..SV4.08..MIN20_FADE0` (first fade version) in bank B, original 4.07 in bank A. Written over USB with the code of `patch.py --cmd` (48 seconds per block). Fades
   checked over the video cable.
 - Not used on a real monitor yet: `patch.py restore` (its `switch-old` step worked on the 27GP95R), `dump_usb.py`, `ddc.py brightness`.
 
@@ -23,7 +23,7 @@ How to install the patch, control the light and make a dump is in the [main READ
 | File | Use |
 |---|---|
 | `lgflash.py` | `info`, `read`, `plan`, `write`, `rewrite`, `switch-old` over USB. `patch.py` uses it |
-| `make_package.py` | makes the packages, offline, needs node: `make_package.py 27GP95R --level 20 --dim 0 --fine --cmd --version 4.15` |
+| `make_package.py` | makes the packages, offline, needs node: `make_package.py 27GP95R --level 20 --dim 0 --fine --cmd --version 4.14` |
 | `read_test.py` | quick read-only flash test against the dump |
 | `rescue.py` | waits for a monitor that no longer starts to show up on USB and selects bank A. Did not help when it was needed: the monitor never appeared |
 | `test_lgflash.py`, `test_patch.py`, `test_dump.py`, `test_ddc.py` | tests on a simulated monitor, never open USB. `test_ddc.py` runs the machine code of the built package |
@@ -32,8 +32,8 @@ How to install the patch, control the light and make a dump is in the [main READ
 | File | Monitor | Contents |
 |---|---|---|
 | `..27GP95R_SV4.12..MIN20_DIM0` | 27GP95R | default. Worked, replaced |
-| `..27GP95R_SV4.15..MIN20_FADE0` | 27GP95R | `--cmd`. **Installed** |
-| `..27GP950_SV4.08..MIN20_FADE0` | 27GP950 | `--cmd`. **Installed**, written over USB in 21 minutes |
+| `..27GP95R_SV4.14..MIN20_FADE0` | 27GP95R | `--cmd`. **Installed** |
+| `..27GP950_SV4.11..MIN20_FADE0` | 27GP950 | `--cmd`. Not installed yet; the monitor has the first version, 4.08 |
 | `..27GP950_SV4.10..MIN20_DIM0` | 27GP950 | default |
 | `..27GP95R_SV4.01..STOCK402` | 27GP95R | original 4.02 from the dump. The patcher needs it |
 | `..27GP950_SV4.06..STOCK407` | 27GP950 | LG's original 4.07. The patcher needs it |

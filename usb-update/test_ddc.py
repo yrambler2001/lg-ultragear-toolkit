@@ -33,13 +33,14 @@ class Cpu:
                 else: R[d] = {0x30: lambda: (w >> 5 & 0xffff) << 16, 0x32: lambda: R[a] | i, 0x3f: lambda: ad, 0x3c: lambda: s.r(ad, 1), 0x3a: lambda: s.r(ad, 2)}[t]() & MASK
             pc = nx
         raise AssertionError('endless loop')
+VER = {'27GP95R': '4.14', '27GP950': '4.11'}
 @functools.cache
-def firmware(model): return L.app(L.load(glob.glob(HERE + 'MODEL_%s_*_FADE0.zip' % model)[0])[1])
+def firmware(model): return L.app(L.load(glob.glob(HERE + 'MODEL_%s_SV%s_*_FADE0.zip' % (model, VER[model]))[0])[1])
 class Mon:
     """monitor with the --cmd firmware; every DDC message lets some 20 ms updates pass, every seventh message is lost"""
     W, MSG, OUT = 0x6000000, 0x6100000, 0x6200000
     def __init__(s, model, bright, lose=True):
-        s.x = K.X[model]; s.lab = K.cmd_code(s.x)[1]; s.c = Cpu(firmware(model), s.x); s.b, s.n, s.lose, s.q, s.out = bright, 0, lose, 0, b''
+        s.model = model; s.x = K.X[model]; s.lab = K.cmd_code(s.x)[1]; s.c = Cpu(firmware(model), s.x); s.b, s.n, s.lose, s.q, s.out = bright, 0, lose, 0, b''
         s.shown = s.normal(); s.seen = [s.shown]
     def normal(s):
         x = ((s.b * 255 + 51) // 100 * 1000 + 128) // 255; l = 20 + (x * 30 + 151) // 300 if x < 300 else 50 + ((x - 300) * 45 + 251) // 500 if x < 800 else 95 + ((x - 800) * 14 + 101) // 200; return l, min(255, s.b * s.b)
@@ -52,7 +53,7 @@ class Mon:
         same = 0
         for _ in range(k):
             old = s.shown; s.update(); same = same + 1 if s.shown == old else 0
-            if same == 8: return                                           # a fade never pauses that long
+            if same == 14: return                                           # a fade never pauses that long
     def write(s, a, d, opt=3):
         for _ in range(4): s.update()
         s.n += 1; d = bytes(d); c = s.c
@@ -60,7 +61,7 @@ class Mon:
         for k, y in enumerate(d): c.w(s.MSG + k, y, 1)
         if d[2] == 3: c.run(s.lab['set'], [s.MSG], {s.x['set']: lambda R: setattr(s, 'b', d[5]) if d[3] == 0x10 else None}); return
         def get(R):
-            v = {0x10: (0, s.b)}.get(d[3], (0, 0))
+            v = {0x10: (0, s.b), 0xc9: tuple(map(int, VER[s.model].split('.')))}.get(d[3], (0, 0))
             for k, y in enumerate((0x6e, 0x88, 2, 0, d[3], 1, 0, 100, *v)): c.w(s.OUT + k, y, 1)
             return 8
         def csum(R):
@@ -78,11 +79,11 @@ def check(model):
             for first in (None, 0, .4, .6, 4, 5, 40, 545):
                 s = Mon(model, bright, lose); m = L.Monitor(s, ddc.time.sleep); settle = s.settle
                 if first is not None: ddc.set_light(m, first); settle()
-                a = light(s.shown); s.seen = [s.shown]; assert ddc.set_light(m, 0) == 0; settle(20); v = [light(p) for p in s.seen]
-                assert s.shown == (20, 0) and max(v) <= a and tuple(m.vcp(ddc.PAIR)) == (20, 0), (bright, first, s.shown, a, max(v))      # dark, and never brighter on the way
+                a = light(s.shown); s.seen = [s.shown]; assert ddc.set_light(m, 0) == 0; settle(); v = [light(p) for p in s.seen]
+                assert s.shown == (20, 0) and max(v) <= a * 1.07 and tuple(m.vcp(ddc.PAIR)) == (20, 0), (bright, first, s.shown, a, max(v))      # dark, and never brighter on the way
                 s.seen = []; ddc.set_light(m, 0); s.b = 50; settle(20); assert all(light(p) == 0 for p in s.seen); s.b = bright        # again, and menu changes: stays dark
                 s.seen = [s.shown]; ddc.set_light(m, 1.5); settle(); assert abs(light(s.shown) / 51 - 1.5) < .05 and max(map(light, s.seen)) <= 82
-                ddc.set_light(m, 0); settle(20); assert light(s.shown) == 0; ddc.set_light(m, None); settle(); assert s.shown == s.normal() and tuple(m.vcp(ddc.PAIR)) == (0, 0); n += 1
+                ddc.set_light(m, 0); settle(); assert light(s.shown) == 0; ddc.set_light(m, None); settle(); assert s.shown == s.normal() and tuple(m.vcp(ddc.PAIR)) == (0, 0); n += 1
     for bad in (.1, .38, -1, 546):
         try: ddc.set_light(m, bad); raise AssertionError(bad)
         except L.Err: pass

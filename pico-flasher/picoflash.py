@@ -9,16 +9,16 @@
   python3 picoflash.py write FILE [START LEN] --yes-write   writes only the 64 KB blocks that differ, then verifies
   python3 picoflash.py flash PACKAGE.zip --yes-write        27GP95R: write a package from ../usb-update to bank B and select it.
         First unplug the monitor's power, start this, plug the power in, wait 10 s, then create the file "go" here.
-Options: --hz 1000000
+Options: --hz 1000000   --port /dev/cu.usbmodem...
 Wires: flash 1 CS=GP17, 2 DO=GP16, 3 WP=GP20, 4 GND, 5 DI=GP19, 6 CLK=GP18, 7 HOLD=GP21
 """
 import glob, os, select, struct, sys, termios, time
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
 class Err(Exception): pass
 class Pico:
-    def __init__(s):
-        p = glob.glob('/dev/cu.usbmodem*')
-        if len(p) != 1: raise Err('need exactly one RP2040 serial port, found %s' % p)
+    def __init__(s, port=None):
+        p = [port] if port else [x for x in glob.glob('/dev/cu.usbmodem*') if 'ABC123456789' not in x]      # that one is the 27GP950's own USB controller
+        if len(p) != 1: raise Err('need exactly one RP2040 serial port, found %s. Choose one with --port' % p)
         s.f = os.open(p[0], os.O_RDWR | os.O_NOCTTY); a = termios.tcgetattr(s.f); a[0] = a[1] = a[3] = 0; a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL; a[6][termios.VMIN] = 0; a[6][termios.VTIME] = 0; termios.tcsetattr(s.f, termios.TCSANOW, a)
         os.set_blocking(s.f, False); s.live = False
     def w(s, d):
@@ -100,11 +100,12 @@ def wait_go(p):
         p.ok(b'H'); time.sleep(1)
     os.remove(g)
 def main(v):
-    hz = 1000000
+    hz = 1000000; port = None
+    if '--port' in v: i = v.index('--port'); port = v[i + 1]; del v[i:i + 2]
     if '--hz' in v: i = v.index('--hz'); hz = int(v[i + 1]); del v[i:i + 2]
     yes = '--yes-write' in v; v = [x for x in v if x != '--yes-write']
     if not v or v[0] not in ('install', 'wires', 'id', 'read', 'boot-a', 'write', 'flash'): print(__doc__); return 2
-    p = Pico()
+    p = Pico(port)
     if v[0] == 'install':
         p.raw()
         for n in ('pf.py', 'main.py'):

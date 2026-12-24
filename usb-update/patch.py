@@ -16,7 +16,7 @@ import argparse, glob, os, subprocess, sys
 import lgflash as L
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
 DIM = {'27GP95R': '4.12', '27GP950': '4.10'}
-FADE = {'27GP95R': '4.15', '27GP950': '4.08'}; FINE = {'27GP95R': '4.14', '27GP950': '4.11'}; STOCK = {'27GP95R': (4, 2), '27GP950': (4, 7)}
+FADE = {'27GP95R': '4.14', '27GP950': '4.11'}; FINE = {'27GP95R': '4.13', '27GP950': '4.09'}; STOCK = {'27GP95R': (4, 2), '27GP950': (4, 7)}
 APPS = 'BetterDisplay|OnScreen Control|MonitorControl'
 # mode: DIM, FINE or FADE
 def version(model, mode='DIM'): return {'DIM': DIM, 'FINE': FINE, 'FADE': FADE}[mode][model]
