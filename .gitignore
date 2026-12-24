@@ -1,0 +1,25 @@
+# Everything is ignored unless it is allowed here. Dumps, LG firmware, decompiled code, packages and logs must never be committed:
+# they hold serial numbers, probably HDCP keys, and LG's copyrighted code.
+*
+!*/
+!.gitignore
+!.githooks/pre-commit
+!*.md
+!*.py
+!*.js
+!*.sh
+!bin2src/ghidra_scripts/*.java
+!bin2src/symbols/**/*.tsv
+
+# never, whatever the file type
+/fw
+/fw/
+/src/
+/unpacked/
+/packed/
+/private/
+/usb-update/obsolete
+/usb-update/obsolete/
+/usb-update/logs/
+.cache/
+__pycache__/

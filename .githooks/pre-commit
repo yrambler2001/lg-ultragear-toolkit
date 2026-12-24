@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Second safety net after .gitignore: refuses binary, large or personal content, even after "git add -f"."""
+import re, subprocess, sys
+g = lambda *a: subprocess.run(('git',) + a, capture_output=True, check=True).stdout
+NAME = re.compile(r'(^|/)(fw|src|unpacked|packed|private|obsolete|logs|\.cache)(/|$)|\.(bin|zip|uf2|part|log|lst|asm|c)$', re.I)
+TEXT = {'home folder path': rb'/Users/[A-Za-z0-9_]+', 'temporary path': rb'/private/tmp/', 'local network address': rb'\b192\.168\.\d+\.\d+', 'smart socket': rb'smart_socket/', 'key or token': rb'(?i)-----BEGIN|\blocal_key\b'}
+bad = []
+for p in g('diff', '--cached', '--name-only', '--diff-filter=ACMRT', '-z').decode().split('\0'):
+    if not p: continue
+    d = g('show', ':' + p)
+    if NAME.search(p): bad.append((p, 'this kind of file is private'))
+    if b'\0' in d: bad.append((p, 'binary'))
+    if len(d) > 100_000: bad.append((p, 'larger than 100 KB'))
+    if p != '.githooks/pre-commit': bad += [(p, k) for k, r in TEXT.items() if re.search(r, d)]
+if bad: print('COMMIT REFUSED:'); [print('  %s: %s' % b) for b in bad]; sys.exit(1)

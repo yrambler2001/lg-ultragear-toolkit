@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Build a modified firmware package for lgflash.py (or LG OnScreen Control). Works offline, never touches a monitor.
+
+  python3 make_package.py 27GP95R --level 5                     0% brightness level 5 (stock: 20, 100% is 109)
+  python3 make_package.py 27GP95R --level 5 --version 4.13      also report 4.13, to see which firmware runs
+  python3 make_package.py 27GP95R --level 20 --dim 24 --version 4.12
+                                                                BEST: 0% is about 10% of stock 0%, full brightness from about 30% up.
+                                                                LED current = 24 + 8 x brightness, at most 255
+                                                                add --fine: LED current = K + brightness x brightness, finer steps near 0
+                                                                --dim 0: LED current 0 at brightness 0, so probably no light at all
+                                                                add --fine --cmd (needs --dim 0): also adds DDC commands E0 and E1, see ddc.py light
+  python3 make_package.py 27GP95R --level 5 --current 64        test: also lower the driver's second value (likely LED
+                                                                current, stock 255) at every brightness
+  python3 make_package.py 27GP95R --flat --version 4.15         test: 0-100% almost the same level
+  python3 make_package.py 27GP950 --curve 5,50,95,109           set all four points (0, 30, 80, 100%)
+
+Starts from the unmodified ..._STOCK*.zip in this folder. Needs node (uses ../unpack.js and ../pack.js).
+--level and --curve change curves 0 and 2 (normal SDR modes); add --all-curves to lower 0% of curves 3-5 (HDR etc.) too.
+
+The table that counts is the one for the panel LM270WR8-SSA1. The firmware copies it over the general table (0x154 bytes
+later, 255/400/1511/2308) at every start, so changing the general table has no effect.
+"""
+import argparse, glob, os, shutil, struct, subprocess, sys, tempfile
+import lgflash as L
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
+# offset of the table and of the "minor version" instruction in the unpacked program
+M = {'27GP950': dict(curve=0x21dedc, ver=0x9ec2e, cur=0xd6dfa, get=0x29e4bc, minor=7, custom=(8, 11), pack='SV{v}_DV51_NV6.07'),
+     '27GP95R': dict(curve=0x21bedc, ver=0x9ec86, cur=0xd6e40, get=0x29e514, minor=2, custom=(12, 15), pack='SV{v}_DV39')}
+def dim_code(pc, get, k, fine=False):
+    """26 bytes for the start of the backlight update. r11 = work area, get = "read brightness" (returns 0-100 in r3)"""
+    last = int((255 - k) ** .5) if fine else (255 - k) // 8                                                        # last brightness where k + 8 x brightness fits in a byte
+    return b''.join([
+        (0xe4000000 | (get - pc) * 2 & 0x3ffffff).to_bytes(4, 'big'),            # jal    get
+        bytes.fromhex('ec6b019d'),                                               # sh     0x19c,r11,r3       as before
+        bytes.fromhex('41431b' if fine else '4d4318'),                           # mul r10,r3,r3  or  slli r10,r3,3
+        bytes([0x1d, 0x4a, k]),                                                  # addi   r10,r10,k
+        (0x17 << 18 | 3 << 13 | last << 5 | 0x13).to_bytes(3, 'big'),            # sfleui r3,last
+        bytes.fromhex('200015'),                                                 # bf     +5 (skip the next instruction)
+        bytes.fromhex('995f'),                                                   # movi   r10,-1
+        bytes.fromhex('f94b021c')])                                              # sb     0x21c,r11,r10      as before
+# --- the custom DDC command E0 (--cmd): level and LED current in one 16-bit number, level x 256 + current. 0 = normal brightness.
+# work = "send to the LED driver" function that runs on every backlight update, room = a menu page that nothing in the firmware uses,
+# var = two bytes of RAM that nothing else uses, cleared at every start; st = 12 more
+# --- E1: light value level x current (5100 = original minimum), the monitor fades there by itself. 0 = fade back to normal brightness.
+# One update (20 ms) sends only one number to the LED driver, so the fade changes only one of the two per update.
+CMD, FADE, MAX = 0xe0, 0xe1, 109 * 255                  # level x current may not exceed the original SDR maximum
+X = {'27GP95R': dict(set=0x2a1b0e, get=0x2a203d, sum=0x2a0a1a, work=0x2dc623, room=0x2c19fa, size=1714, var=0x53e71e, st=0x53f564),
+     '27GP950': dict(set=0x2a1ab6, get=0x2a1fe5, sum=0x2a09c2, work=0x2dc5dd, room=0x2c19ac, size=1714, var=0x54076e, st=0x5415b4)}
+class Asm:
+    """just the AEON R2 instructions needed here"""
+    def __init__(s, pc): s.pc, s.items, s.lab = pc, [], {}
+    def at(s, name): s.lab[name] = s.pc
+    def _(s, n, f): s.items.append((s.pc, n, f)); s.pc += n
+    def r3(s, op, d, a, low): s._(3, lambda pc: op << 18 | d << 13 | a << 8 | low)
+    def r4(s, op, d, a, low): s._(4, lambda pc: op << 26 | d << 21 | a << 16 | low & 0xffff)
+    def r2(s, op, d, low): s._(2, lambda pc: op << 10 | d << 5 | low & 31)
+    def lbz(s, d, o, a): s.r3(4, d, a, o) if o < 256 else s.r4(0x3c, d, a, o)
+    def sb(s, o, a, v): s.r3(6, v, a, o) if o < 256 else s.r4(0x3e, v, a, o)
+    def lhz(s, d, o, a): s.r4(0x3a, d, a, o | 1)
+    def sh(s, o, a, v): s.r4(0x3b, v, a, o | 1)
+    def sw(s, o, a, v): s.r3(3, v, a, o)
+    def lwz(s, d, o, a): s.r3(3, d, a, o | 2)
+    def ori(s, d, a, i): s.r3(0x14, d, a, i) if i < 256 else s.r4(0x32, d, a, i)
+    def mul(s, d, a, b): s.r3(0x10, d, a, b << 3 | 3)
+    def divu(s, d, a, b): s.r3(0x10, d, a, b << 3 | 1)
+    def sub(s, d, a, b): s.r3(0x10, d, a, b << 3 | 5)
+    def andi(s, d, a, i): s.r3(0x15, d, a, i)
+    def addr(s, d, x): s.movhi(d, x + 0x8000 >> 16); s.r4(0x3f, d, d, x)
+    def slli(s, d, a, i): s.r3(0x13, d, a, i << 3)
+    def srli(s, d, a, i): s.r3(0x13, d, a, i << 3 | 1)
+    def addi(s, d, a, i): s.r3(7, d, a, i & 255)
+    def add(s, d, a): s.r2(0x23, d, a)
+    def mov(s, d, a): s.r2(0x22, d, a)
+    def movi(s, d, i): s.r2(0x26, d, i)
+    def movhi(s, d, i): s._(4, lambda pc: 0x30 << 26 | d << 21 | i << 5 | 1)
+    def ret(s): s._(2, lambda pc: 0x8529)
+    def _j(s, t, low): s._(4, lambda pc: 0x39 << 26 | (t - pc) * 2 & 0x3fffffe | low)
+    def jal(s, t): s._j(t, 0)
+    def j(s, t): s._j(t, 1)
+    def _b4(s, a, b, l, low): s._(4, lambda pc: 0x35 << 26 | a << 21 | b << 16 | (s.lab[l] - pc << 3) & 0xffff | low)
+    def beq(s, a, b, l): s._b4(a, b, l, 2)
+    def bne(s, a, b, l): s._b4(a, b, l, 6)
+    def bgtu(s, a, b, l): s._b4(a, b, l, 5)
+    def _b3(s, a, l, low):
+        def f(pc): o = s.lab[l] - pc; assert -128 <= o < 128, l; return 8 << 18 | a << 13 | (o & 255) << 2 | low
+        s._(3, f)
+    def bleu(s, a, b, l): s._b4(a, b, l, 1)
+    def beqz(s, a, l): s._b3(a, l, 0)
+    def bnez(s, a, l): s._b3(a, l, 2)
+    def code(s): return b''.join(f(pc).to_bytes(n, 'big') for pc, n, f in s.items)
+def cmd_code(x):
+    a = Asm(x['room']); hi, lo = x['var'] + 0x8000 >> 16, x['var'] & 0xffff; assert lo % 2 == 0 and x['st'] % 4 == 0
+    T, A, PEND, I = 0, 2, 4, 8                                                  # st: wanted light, 0 off / 1 new / 2 running, next current, light now
+    a.movi(3, 0); a.ret()                                                       # the unused page itself, now does nothing
+    a.at('set')                                                                 # r3 = message: [3] code, [4] high byte, [5] low byte
+    a.lbz(7, 3, 3); a.ori(6, 0, CMD); a.beq(7, 6, 'pair'); a.ori(6, 0, FADE); a.beq(7, 6, 'light'); a.j(x['set'])
+    a.at('pair')
+    a.lbz(6, 4, 3); a.lbz(5, 5, 3); a.mul(7, 6, 5); a.ori(4, 0, MAX); a.bgtu(7, 4, 'setend')      # too bright: ignore
+    a.slli(6, 6, 8); a.add(6, 5); a.addr(4, x['st']); a.sh(A, 4, 0); a.movhi(7, hi); a.sh(lo, 7, 6)   # one 16-bit store, so both always belong together
+    a.at('setend'); a.ret()
+    a.at('light')
+    a.lbz(6, 4, 3); a.lbz(5, 5, 3); a.slli(6, 6, 8); a.add(6, 5); a.ori(4, 0, MAX); a.bgtu(6, 4, 'setend')
+    a.beq(6, 0, 'lset'); a.ori(4, 0, 20); a.bleu(4, 6, 'lset'); a.mov(6, 4)
+    a.at('lset'); a.addr(4, x['st']); a.sh(T, 4, 6); a.ori(5, 0, 1); a.sh(A, 4, 5); a.ret()
+    a.at('get')                                                                 # r3 = message, r4 = answer; returns its length like the original
+    a.lbz(7, 3, 3); a.ori(6, 0, CMD); a.beq(7, 6, 'gpair'); a.ori(6, 0, FADE); a.beq(7, 6, 'glight'); a.j(x['get'])
+    a.at('gpair'); a.movhi(7, hi); a.lhz(7, lo, 7); a.beq(0, 0, 'mine')
+    a.at('glight'); a.addr(6, x['st']); a.lhz(7, A, 6); a.beqz(7, 'mine'); a.lhz(7, T, 6)
+    a.at('mine'); a.addi(1, 1, -12); a.sw(8, 1, 7); a.sw(4, 1, 9); a.sw(0, 1, 10); a.mov(10, 4); a.jal(x['get'])      # answers "unknown code"
+    a.sb(3, 10, 0); a.lwz(7, 8, 1); a.sb(9, 10, 7); a.srli(7, 7, 8); a.sb(8, 10, 7)
+    a.mov(3, 10); a.jal(x['sum']); a.sb(10, 10, 3); a.ori(3, 0, 8); a.lwz(10, 0, 1); a.lwz(9, 4, 1); a.addi(1, 1, 12); a.ret()
+    a.at('work')                                                                # r3 = work area
+    a.addr(4, x['st']); a.lhz(7, A, 4); a.bne(7, 0, 'fade')
+    a.movhi(7, hi); a.lhz(5, lo, 7); a.srli(6, 5, 8); a.beq(6, 0, 'oldwork')    # r6 = level, 0 = command not in use
+    a.at('use')                                                                 # show level r6, current r5
+    a.sb(0x21c, 3, 5); a.lbz(5, 0x21c, 3)                                       # wanted current
+    a.ori(4, 0, 255); a.sh(0x214, 3, 4); a.sh(0x216, 3, 4)                      # level: go there in one step
+    a.lbz(4, 0x199, 3); a.beq(4, 5, 'zones')                                    # current: put the present value next to the wanted one,
+    a.addi(7, 5, 1); a.bgtu(4, 5, 'near'); a.addi(7, 5, -1); a.at('near'); a.sb(0x199, 3, 7)      # the original code does the last step and sends it
+    a.at('zones'); a.lhz(5, 0x1a0, 3); a.beqz(5, 'oldwork'); a.mov(4, 3)
+    a.at('loop'); a.lhz(7, 0x1a2, 4); a.beqz(7, 'next'); a.sh(0x1a2, 4, 6)      # a zone that is off stays off
+    a.at('next'); a.addi(4, 4, 2); a.addi(5, 5, -1); a.bnez(5, 'loop')
+    a.at('oldwork'); a.j(x['work'])
+    # --- one step of the fade. r10 = st, r11 level, r12 current, r13 light now, r14/r15 = original level/current, r8 = wanted light
+    out = lambda: a.beq(0, 0, 'out')
+    a.at('fade'); a.lhz(5, 0x1a0, 3); a.beqz(5, 'oldwork'); a.mov(4, 3)
+    a.at('zl'); a.lhz(6, 0x1a2, 4); a.bnez(6, 'zf'); a.addi(4, 4, 2); a.addi(5, 5, -1); a.bnez(5, 'zl'); a.j(x['work'])        # backlight off
+    a.at('zf'); a.addi(1, 1, -36)
+    for k in range(9): a.sw(4 * k, 1, 10 + k)
+    a.addr(10, x['st']); a.mov(14, 6); a.lbz(15, 0x21c, 3); a.ori(4, 0, 1); a.bne(7, 4, 'run')
+    a.ori(4, 0, 2); a.sh(A, 10, 4); a.sh(PEND, 10, 0); a.lhz(11, 0xdc, 3); a.lbz(12, 0x199, 3); a.mul(13, 11, 12); a.beq(0, 0, 'go')    # start from what is lit now
+    a.at('run'); a.movhi(7, hi); a.lhz(12, lo, 7); a.srli(11, 12, 8); a.andi(12, 12, 255); a.lwz(13, I, 10)
+    a.at('go'); a.lhz(7, PEND, 10); a.beqz(7, 'np'); a.mov(12, 7); a.sh(PEND, 10, 0); out()        # level was lowered, now raise the current
+    a.at('np'); a.lhz(8, T, 10); a.bnez(8, 'hp'); a.mul(8, 14, 15)
+    a.at('hp'); a.bne(12, 0, 'lit'); a.beq(8, 0, 'fin')
+    a.ori(4, 0, 20); a.beq(11, 4, 'c1'); a.mov(11, 4); out()                    # from dark: level first, then current 1
+    a.at('c1'); a.ori(12, 0, 1); a.ori(13, 0, 20); out()
+    a.at('lit'); a.mov(16, 8); a.ori(4, 0, 20); a.bgtu(16, 4, 'g'); a.mov(16, 4)            # r16 = goal, at least 20
+    a.at('g'); a.movi(17, 0); a.beq(13, 16, 'q'); a.srli(4, 13, 4); a.addi(4, 4, 1); a.bgtu(13, 16, 'fall')     # r17 = 0 there, 1 rising, 2 dimming
+    a.movi(17, 1); a.add(13, 4); a.bleu(13, 16, 'q'); a.mov(13, 16); a.beq(0, 0, 'q')         # light now: 1/16 closer to the goal
+    a.at('fall'); a.movi(17, 2); a.sub(13, 13, 4); a.bgtu(13, 16, 'q'); a.mov(13, 16)
+    a.at('q'); a.srli(6, 12, 1); a.add(6, 13); a.divu(6, 6, 12)                 # r6 = level that gives this light with the present current
+    a.srli(4, 12, 4); a.bnez(4, 's1'); a.ori(4, 0, 1); a.at('s1')               # r4 = step for the current
+    a.bne(17, 0, 'move'); a.lhz(7, T, 10); a.bne(7, 0, 'move'); a.beq(8, 0, 'move'); a.beq(12, 15, 'fin')
+    a.bgtu(12, 15, 'wdown')                                                     # going back to normal: walk to the original current at the same light
+    a.mov(7, 12); a.add(7, 4); a.bleu(7, 15, 'raise'); a.mov(7, 15); a.beq(0, 0, 'raise')
+    a.at('wdown'); a.ori(5, 0, 255); a.bgtu(6, 5, 'wd2'); a.bleu(6, 11, 'wd2'); a.mov(11, 6); out()
+    a.at('wd2'); a.sub(12, 12, 4); a.bgtu(12, 15, 'out'); a.mov(12, 15); out()
+    a.at('move'); a.mul(5, 11, 12); a.bgtu(5, 13, 'ahead')                      # rule: rising never lowers a number, dimming never raises one, if possible
+    a.ori(7, 0, 2); a.beq(17, 7, 'noup')
+    a.mov(7, 12); a.add(7, 4); a.ori(18, 0, 255); a.bleu(7, 18, 'u1'); a.mov(7, 18)           # r7 = next current
+    a.at('u1'); a.mov(5, 16); a.addi(5, 5, 127); a.addi(5, 5, 127); a.divu(5, 5, 18); a.bgtu(5, 7, 'u2'); a.mov(5, 7)
+    a.at('u2'); a.divu(5, 16, 5); a.bleu(5, 18, 'u3'); a.mov(5, 18)             # r5 = level the goal will need with the final current
+    a.at('u3'); a.beq(12, 18, 'noup'); a.mul(18, 12, 18); a.bleu(16, 18, 'u4'); a.bgtu(6, 5, 'doup')
+    a.at('u4'); a.lhz(18, T, 10); a.bne(18, 0, 'noup'); a.bleu(15, 12, 'noup'); a.bgtu(11, 5, 'noup'); a.bleu(6, 11, 'noup')    # back to normal: prefer the current
+    a.at('doup'); a.bgtu(11, 5, 'low'); a.mov(12, 7); a.mul(5, 11, 12); a.bleu(5, 13, 'out'); a.add(13, 5); a.srli(13, 13, 1); out()
+    a.at('low'); a.mov(11, 5); a.sh(PEND, 10, 7); out()                         # cannot be avoided: lower the level, raise the current next time
+    a.at('noup'); a.ori(5, 0, 255); a.bleu(6, 5, 'n1'); a.mov(6, 5)
+    a.at('n1'); a.ori(5, 0, 2); a.bne(17, 5, 't3'); a.bleu(6, 11, 't3')
+    a.ori(5, 0, 40); a.bleu(5, 16, 'out'); a.bleu(16, 11, 'out'); a.bleu(6, 16, 't3'); a.mov(6, 16); a.beq(0, 0, 't3')
+    a.at('ahead'); a.ori(7, 0, 1); a.beq(17, 7, 'out'); a.bleu(12, 7, 't3'); a.sub(7, 12, 4)      # r7 = next lower current
+    a.ori(5, 0, 20); a.bgtu(5, 6, 'dodn'); a.ori(5, 0, 40); a.bleu(5, 16, 'a1'); a.bgtu(16, 11, 'dodn')
+    a.at('a1'); a.mul(5, 11, 7); a.bgtu(16, 5, 't3'); a.ori(5, 0, 100); a.bleu(5, 6, 'a2'); a.mul(5, 5, 12); a.bgtu(5, 16, 'dodn')
+    a.at('a2'); a.lhz(5, T, 10); a.bne(5, 0, 't3'); a.bleu(12, 15, 't3')
+    a.at('dodn'); a.mov(12, 7); a.mul(5, 11, 12); a.bleu(13, 5, 'out'); a.add(13, 5); a.srli(13, 13, 1); a.bgtu(13, 16, 'out'); a.mov(13, 16); out()
+    a.at('t3'); a.beq(11, 6, 't4'); a.mov(11, 6); out()
+    a.at('t4'); a.bne(8, 0, 'out'); a.ori(5, 0, 20); a.bne(13, 5, 'out'); a.movi(12, 0); out()     # original is dark: finally current 0
+    a.at('fin'); a.bne(11, 14, 'f1'); a.bne(12, 15, 'out')
+    a.sh(A, 10, 0); a.movhi(7, hi); a.sh(lo, 7, 0)                              # same as the original now: finished
+    for k in range(9): a.lwz(10 + k, 4 * k, 1)
+    a.addi(1, 1, 36); a.j(x['work'])
+    a.at('f1'); a.mov(11, 14); out()
+    a.at('raise'); a.srli(5, 7, 1); a.add(5, 13); a.divu(5, 5, 7); a.ori(4, 0, 255); a.bleu(5, 4, 'r1'); a.mov(5, 4)      # lower the level now, raise the current next time
+    a.at('r1'); a.mov(11, 5); a.sh(PEND, 10, 7)
+    a.at('out'); a.sw(I, 10, 13); a.slli(7, 11, 8); a.add(7, 12); a.movhi(4, hi); a.sh(lo, 4, 7); a.mov(6, 11); a.mov(5, 12)
+    for k in range(9): a.lwz(10 + k, 4 * k, 1)
+    a.addi(1, 1, 36); a.j(a.lab['use'])
+    c = a.code(); assert len(c) <= x['size'] and len(c) == a.pc - x['room']; return c, a.lab
+def add_cmd(b, model, B=0x203800):
+    x = X[model]; c, lab = cmd_code(x); o = x['room'] - B
+    for name, count in (('set', 2), ('get', 2), ('work', 1)):                    # turn every call of the original into a call of the new code
+        n = 0
+        for i in range(0x31e000 - B):
+            if 0xe4 <= b[i] <= 0xe7:
+                w = int.from_bytes(b[i:i+4], 'big')
+                if w == 0xe4000000 | (x[name] - B - i) * 2 & 0x3ffffff: b[i:i+4] = (0xe4000000 | (lab[name] - B - i) * 2 & 0x3ffffff).to_bytes(4, 'big'); n += 1
+        if n != count: raise L.Err('unexpected code: %d calls of %s' % (n, name))
+    assert b[o:o+4] == bytes.fromhex('fc21ff5c'), 'unexpected code'; b[o:o+len(c)] = c
+def patch(app, model, a):
+    m, b, o = M[model], bytearray(app), M[model]['curve']; get = lambda i: struct.unpack_from('<4H', b, o + 8 * i)
+    assert get(0) == get(2) == (20, 50, 95, 109) and get(3) == get(4) == get(5) == (20, 58, 135, 189) and get(1) == (45, 87, 173, 255), 'not a stock program'
+    def put(i, c):
+        if len(c) != 4 or not (0 < c[0] < c[1] < c[2] < c[3] <= get(i)[3]): raise L.Err('levels must rise, start above 0 and stay within the stock maximum %d: %s' % (get(i)[3], c))
+        struct.pack_into('<4H', b, o + 8 * i, *c)
+    if a.flat:
+        for i in range(6): put(i, (60, 61, 62, 66))
+    else:
+        for i in (0, 2): put(i, a.curve or (a.level, *get(i)[1:]))
+        if a.all_curves:
+            for i in (3, 4, 5): put(i, ((a.curve or [a.level])[0], *get(i)[1:]))
+    if a.current is not None:
+        # "store ff in field 206" (never read) becomes "r10 = current"; r10 is then stored in field 21c, the driver's second value
+        if not 16 <= a.current <= 255: raise L.Err('--current must be 16 to 255')
+        c = m['cur']; assert b[c-2:c+4] == bytes.fromhex('995ff94b0206') and b[c+16:c+20] == bytes.fromhex('f94b021c'), 'unexpected code'
+        b[c:c+4] = bytes([0xc9, 0x40, 0, a.current])
+    if a.dim is not None:
+        # drops the stores to field 206/207 (never read) and 21d (always set again before it is read, with 16 zones)
+        if not 0 <= a.dim <= 127: raise L.Err('--dim must be 0 to 127')
+        c = m['cur'] - 2; pc = c + 0x203800; old = bytes.fromhex('995ff94b0206f80b0207') + (0xe4000000 | (m['get'] - pc - 10) * 2 & 0x3ffffff).to_bytes(4, 'big') + bytes.fromhex('ec6b019df94b021cf80b021d')
+        new = dim_code(pc, m['get'], a.dim, a.fine)
+        assert len(new) == len(old) and b[c:c+len(old)] == old, 'unexpected code'; b[c:c+len(old)] = new
+    if a.cmd: add_cmd(b, model)
+    if a.version:
+        maj, mi = map(int, a.version.split('.')); lo, hi = m['custom']
+        if maj != 4 or not lo <= mi <= hi: raise L.Err('%s test versions must be 4.%02d to 4.%d (the tools tell the models apart by version)' % (model, lo, hi))
+        assert b[m['ver']:m['ver'] + 2] == bytes([0x98, 0xe0 | m['minor']]); b[m['ver'] + 1] = 0xe0 | mi
+    return bytes(b)
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument('model', choices=M)
+    g = p.add_mutually_exclusive_group(required=True); g.add_argument('--level', type=int); g.add_argument('--curve', type=lambda s: tuple(map(int, s.split(',')))); g.add_argument('--flat', action='store_true'); q = p.add_mutually_exclusive_group()
+    p.add_argument('--all-curves', action='store_true'); p.add_argument('--version'); q.add_argument('--current', type=int); q.add_argument('--dim', type=int); p.add_argument('--fine', action='store_true'); p.add_argument('--cmd', action='store_true'); p.add_argument('--out'); a = p.parse_args(); m = M[a.model]
+    if a.fine and a.dim is None: raise L.Err('--fine needs --dim')
+    if a.cmd and not (a.fine and a.dim == 0): raise L.Err('--cmd needs --dim 0 --fine')
+    stock = glob.glob(HERE + '/MODEL_%s_*STOCK*.zip' % a.model)
+    if len(stock) != 1: raise L.Err('need exactly one stock package for the ' + a.model)
+    tag = 'FLATTEST' if a.flat else 'MIN%d' % (a.level if a.level is not None else a.curve[0]) + ('' if a.current is None else '_CUR%d' % a.current) + ('' if a.dim is None else '_%s%d' % ('FADE' if a.cmd else 'FINE' if a.fine else 'DIM', a.dim)); v = a.version or '4.%02d' % (m['minor'] + 1)
+    out = a.out or '%s/MODEL_%s_%s_%s.zip' % (HERE, a.model, m['pack'].format(v=v), tag)
+    if os.path.exists(out): raise L.Err('already exists: ' + out)
+    _, img, _ = L.load(stock[0]); pw = a.model + '!LGdasusodkug!@#'
+    with tempfile.TemporaryDirectory() as t:
+        open(t + '/full.bin', 'wb').write(img.ljust(0x1000000, b'\xff')); run = lambda *c: subprocess.run(c, check=True, stdout=subprocess.DEVNULL)
+        run('node', ROOT + '/unpack.js', '-o', t + '/un', t + '/full.bin'); d = glob.glob(t + '/un/*/')[0]; f = d + 'main_app/main_app.bin'
+        app = open(f, 'rb').read(); new = patch(app, a.model, a); open(f, 'wb').write(new)
+        run('node', ROOT + '/pack.js', '-o', t + '/pk', '--base', t + '/full.bin', d); r = open(glob.glob(t + '/pk/*.bin')[0], 'rb').read()[:len(img)]
+        L.check(r, a.model); assert r[:0x10000] == img[:0x10000] and r[0x1b0000:-4] == img[0x1b0000:-4] and L.app(r) == new
+        run('/usr/bin/unzip', '-q', '-P', pw, stock[0], '-d', t + '/z'); old = glob.glob(t + '/z/images/Scaler/*.bin')[0]; os.remove(old)
+        nm = '%s_MSTAR_MST9W00V4_V%s_0x%08X_%s.bin' % (a.model, v, sum(r) & 0xffffffff, tag.lower()); open(os.path.dirname(old) + '/' + nm, 'wb').write(r)
+        x = open(t + '/z/images.txt', newline='').read(); ov = x.split('ver=')[1].split()[0]; x = x.replace(os.path.basename(old), nm).replace('ver=' + ov, 'ver=' + v, 1); open(t + '/z/images.txt', 'w', newline='').write(x)
+        subprocess.run(['zip', '-q', '-X', '-D', '-P', pw, '-r', t + '/o.zip', 'images', 'images.txt'], cwd=t + '/z', check=True); L.load_as(t + '/o.zip', a.model); shutil.move(t + '/o.zip', out)
+    print('%s\n%d bytes of the unpacked program changed, checksums OK. NOT tested on a monitor.' % (out, sum(x != y for x, y in zip(app, new))))
+if __name__ == '__main__':
+    try: main()
+    except L.Err as e: print('STOPPED:', e); sys.exit(1)

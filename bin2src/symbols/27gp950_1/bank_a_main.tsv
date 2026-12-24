@@ -1,0 +1,23 @@
+# Names for "27gp950 1.bin", bank_a_main (V322.M24#6). Addresses are only valid for this build.
+# ADDRESS<tab>func|data<tab>NAME<tab>COMMENT
+00248598	func	reg_read8	read scaler register: bank<<8 | reg, bits 31-24 = sub-bank if bit 23 is set
+0024860d	func	reg_write8	write scaler register
+002487d9	func	reg_read16
+0024880a	func	reg_write16
+00248835	func	reg_write8_mask	(reg, value, mask) read-modify-write
+002bdb4c	func	service_menu	references the "SERVICE MENU" texts
+0053f000	data	g_reg_base	pointer to the register window
+002df688	func	ddc_dispatch	header 0x51 = DDC/CI, 0x50 = LG private
+002a1ab6	func	ddc_set_vcp	case 0x10 = brightness
+002a1fe5	func	ddc_get_vcp	
+0029b77f	func	lg_private_command	
+002a1983	func	ddc_set_brightness	ignores values above 100
+0029dfc2	func	store_picture_setting	first argument 0 = brightness
+0029e4bc	func	get_brightness	
+002dd5bd	func	backlight_update	
+002daaa3	func	backlight_curve	four points: 0, 30, 80, 100%
+002a76dd	func	get_backlight_curve	
+002a762f	func	select_backlight_curve	
+002dc5dd	func	backlight_fade	
+002ab1b3	func	backlight_send_level	
+00262f68	func	mstar_ddc_handler_unused_brightness	stock handler; its brightness call is empty
