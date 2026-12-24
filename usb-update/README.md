@@ -21,8 +21,8 @@
 ## Tools (Python 3 on an Apple Silicon Mac, no extra packages)
 | File | Use |
 |---|---|
-| `patch.py` | **Start here.** Guided patch and restore: `status`, `patch`, `--dim K`, `restore`, `build MODEL` |
-| `make_package.py` | **Makes the brightness patch.** `make_package.py 27GP95R --level 20 --dim 24 --version 4.12`. Needs node. Offline |
+| `patch.py` | **Start here.** Guided patch and restore: `status`, `patch`, `restore`, `build MODEL` |
+| `make_package.py` | **Makes the brightness patch.** `make_package.py 27GP95R --level 20 --dim 0 --version 4.12`. Needs node. Offline |
 | `lgflash.py` | `info`, `read`, `plan`, `write`, `rewrite`, `switch-old` over the monitor's USB cable |
 | `ddc.py` | versions and brightness of all monitors over the video cable; `ddc.py brightness 27GP95R 0` |
 | `patch.py --fine`, `--cmd` | `--fine`: finer steps near 0. `--cmd`: also adds the DDC commands `E1` (light, fades by itself: `ddc.py light 27GP95R 1.5` / `off`) and `E0` (`ddc.py pair`) |
@@ -37,12 +37,10 @@
 ## Packages
 | File | Monitor | Contents |
 |---|---|---|
-| `..27GP95R_SV4.12..MIN20_DIM0` | 27GP95R | `--dim 0`. Worked, replaced |
+| `..27GP95R_SV4.12..MIN20_DIM0` | 27GP95R | default. Worked, replaced |
 | `..27GP95R_SV4.15..MIN20_FADE0` | 27GP95R | `--cmd`. **Installed** |
 | `..27GP950_SV4.08..MIN20_FADE0` | 27GP950 | `--cmd`. **Installed**, written over USB in 21 minutes |
-| `..27GP95R_SV4.13..MIN20_DIM24` | 27GP95R | `--dim 24` |
-| `..27GP950_SV4.10..MIN20_DIM0` | 27GP950 | `--dim 0` |
-| `..27GP950_SV4.09..MIN20_DIM24` | 27GP950 | `--dim 24` |
+| `..27GP950_SV4.10..MIN20_DIM0` | 27GP950 | default |
 | `..27GP95R_SV4.01..STOCK402` | 27GP95R | original 4.02 from the dump. The patcher needs it |
 | `..27GP950_SV4.06..STOCK407` | 27GP950 | LG's original 4.07. The patcher needs it |
 | `obsolete/` | both | earlier tests. Do not install |

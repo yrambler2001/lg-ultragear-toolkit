@@ -3,11 +3,10 @@
 
   python3 make_package.py 27GP95R --level 5                     0% brightness level 5 (stock: 20, 100% is 109)
   python3 make_package.py 27GP95R --level 5 --version 4.13      also report 4.13, to see which firmware runs
-  python3 make_package.py 27GP95R --level 20 --dim 24 --version 4.12
-                                                                BEST: 0% is about 10% of stock 0%, full brightness from about 30% up.
-                                                                LED current = 24 + 8 x brightness, at most 255
-                                                                add --fine: LED current = K + brightness x brightness, finer steps near 0
-                                                                --dim 0: LED current 0 at brightness 0, so probably no light at all
+  python3 make_package.py 27GP95R --level 20 --dim 0 --version 4.12
+                                                                LED current = 8 x brightness, at most 255: no light at brightness 0,
+                                                                full brightness from about 32% up
+                                                                add --fine: LED current = brightness x brightness, finer steps near 0
                                                                 add --fine --cmd (needs --dim 0): also adds DDC commands E0 and E1, see ddc.py light
   python3 make_package.py 27GP95R --level 5 --current 64        test: also lower the driver's second value (likely LED
                                                                 current, stock 255) at every brightness
