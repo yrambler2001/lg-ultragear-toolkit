@@ -76,17 +76,20 @@ def check(model):
     t = [0.]; ddc.time = type('T', (), dict(time=staticmethod(lambda: t[0]), sleep=staticmethod(lambda x: t.__setitem__(0, t[0] + x)))); n = 0
     for lose in (False, True):
         for bright in (0, 1, 2, 5, 10, 16, 40, 100):
-            for first in (None, 0, .4, .6, 4, 5, 40, 545):
+            for first in (None, 0, .5, 1.2, 2.9, 5, 8.6, 100):
                 s = Mon(model, bright, lose); m = L.Monitor(s, ddc.time.sleep); settle = s.settle
                 if first is not None: ddc.set_light(m, first); settle()
                 a = light(s.shown); s.seen = [s.shown]; assert ddc.set_light(m, 0) == 0; settle(); v = [light(p) for p in s.seen]
                 assert s.shown == (20, 0) and max(v) <= a * 1.07 and tuple(m.vcp(ddc.PAIR)) == (20, 0), (bright, first, s.shown, a, max(v))      # dark, and never brighter on the way
                 s.seen = []; ddc.set_light(m, 0); s.b = 50; settle(20); assert all(light(p) == 0 for p in s.seen); s.b = bright        # again, and menu changes: stays dark
-                s.seen = [s.shown]; ddc.set_light(m, 1.5); settle(); assert abs(light(s.shown) / 51 - 1.5) < .05 and max(map(light, s.seen)) <= 82
+                s.seen = [s.shown]; ddc.set_light(m, 1.9); settle(); assert abs(light(s.shown) / ddc.value(1.9) - 1) < .05 and max(map(light, s.seen)) <= ddc.value(1.9) * 1.07
                 ddc.set_light(m, 0); settle(); assert light(s.shown) == 0; ddc.set_light(m, None); settle(); assert s.shown == s.normal() and tuple(m.vcp(ddc.PAIR)) == (0, 0); n += 1
-    for bad in (.1, .38, -1, 546):
+    for bad in (-1, -.01, 100.01, 545, float('nan'), float('inf')):
         try: ddc.set_light(m, bad); raise AssertionError(bad)
         except L.Err: pass
+    # same light as the monitor's own slider at every whole number, and always brighter in between
+    for b in range(1, 101): s = Mon(model, b); assert ddc.value(b) == light(s.normal()) == light(ddc.slider(b)), b
+    v = [ddc.value(k / 200) for k in range(20001)]; assert v[0] == 1 and v[1] == 20 and v[-1] == ddc.TOP and all(x <= y for x, y in zip(v, v[1:])) and all(abs(ddc.value(ddc.position(x)) - x) <= 1 for x in range(20, ddc.TOP, 41))
     print('PASS %s: %d starting points: light 0 is dark without a flash, also with lost messages; stays dark; other values and off work afterwards' % (model, n))
 if __name__ == '__main__':
     for x in sys.argv[1:] or ('27GP950', '27GP95R'): check(x)

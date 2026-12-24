@@ -3,7 +3,7 @@
 
   python3 ddc.py                       show model, firmware version, banks and brightness of every monitor
   python3 ddc.py brightness 27GP95R 0  set brightness (0-100) on that model
-  python3 ddc.py light 27GP95R 1.5     light in % of the original minimum, 0.4 to 545 (original maximum); 0 = dark, "off" = back to normal brightness. The monitor fades by itself.
+  python3 ddc.py light 27GP95R 10.5    like brightness, but with decimals and a smooth fade: 0 (dark) to 100. "off" = back to the monitor's own brightness
   python3 ddc.py pair 27GP95R 20 7     the two raw numbers: backlight level (20-255) and LED current (0-255, 0 = dark).
                                        At once, can flash for 20 ms
 light and pair need the FADE firmware (patch.py --cmd). While active, the monitor's own brightness has no effect.
@@ -62,11 +62,28 @@ def set_dark(m, limit=6):
             if time.time() > end: raise L.Err('the monitor did not finish the fade')
             time.sleep(.05)
     set_pair(m, 20, 0); return 0
-def set_light(m, pct):
-    """the monitor fades to pct % of the original minimum by itself; 0 = dark, None = fade back to normal brightness"""
-    if pct == 0: return set_dark(m)
-    if pct is not None and not .39 <= pct <= 545: raise L.Err('light is 0 (dark) or 0.4 to 545 (% of the original minimum)')
-    v = 0 if pct is None else min(TOP, max(20, round(pct * 51))); put(m, LIGHT, v); return v / 51
+def slider(b):
+    """light (level x current) of the patched firmware at slider position b, a whole number"""
+    x = ((b * 255 + 51) // 100 * 1000 + 128) // 255
+    l = 20 + (x * 30 + 151) // 300 if x < 300 else 50 + ((x - 300) * 45 + 251) // 500 if x < 800 else 95 + ((x - 800) * 14 + 101) // 200
+    return l, min(255, b * b)
+def value(p):
+    """slider position with decimals -> value for the light command: exactly the slider's light at whole numbers, in between level and current in between"""
+    if p == 0: return 1                                                      # dark
+    if not 0 < p <= 100: raise L.Err('light is 0 to 100, decimals allowed')
+    b = min(99, int(p)); (l0, _), (l1, _) = slider(b), slider(b + 1)
+    return min(TOP, max(20, round((l0 + (l1 - l0) * (p - b)) * min(255, p * p))))
+def position(v):
+    """the other way round, for showing"""
+    if v < 20: return 0
+    lo, hi = 0.5, 100
+    for _ in range(40): mid = (lo + hi) / 2; lo, hi = (mid, hi) if value(mid) < v else (lo, mid)
+    return hi
+def set_light(m, p):
+    """the monitor fades to slider position p (0 to 100, decimals allowed) by itself; None = back to its own brightness"""
+    v = 0 if p is None else value(p)
+    if v == 1: return set_dark(m)
+    put(m, LIGHT, v); return v
 def quick(m, code):
     """read with short waits; the normal waits only if that fails"""
     old, m.sleep = m.sleep, lambda t: time.sleep(t / 4)
@@ -83,14 +100,14 @@ def main(a):
         except L.Err as e: print('external monitor without a usable answer:', e); continue
         if not a:
             L.show(i); print('  brightness', m.vcp(0x10)[1])
-            if i['version'] in HAS_CMD: p, t = m.vcp(PAIR), m.vcp(LIGHT); print('  own control: ' + ('level %d, LED current %d' % p + (', set to %.2f%%' % ((t[0] << 8 | t[1]) / 51) if any(t) else '') if p[0] else 'off'))
+            if i['version'] in HAS_CMD: p, t = m.vcp(PAIR), m.vcp(LIGHT); print('  own control: ' + ('level %d, LED current %d' % p + (', light %.2f' % position(t[0] << 8 | t[1]) if any(t) else '') if p[0] else 'off'))
         elif i['model'] != a[1]: continue
         elif a[0] == 'brightness': set_brightness(m, int(a[2])); print(a[1], 'brightness', m.vcp(0x10)[1])
         else:
             if i['version'] not in HAS_CMD: raise L.Err('%s runs %d.%02d, this needs the FADE firmware' % (a[1], *i['version']))
             if a[0] == 'pair': set_pair(m, int(a[2]), int(a[3])); print(a[1], 'level %s, current %s' % (a[2], a[3]))
             elif a[2] == 'off': set_light(m, None); print(a[1], 'normal brightness')
-            else: x = set_light(m, float(a[2])); print(a[1], 'light %.2f%% of the original minimum' % x if x else 'dark. Light again: ddc.py light %s off' % a[1])
+            else: v = set_light(m, float(a[2])); print(a[1], 'light %s' % a[2] if v else 'dark. Light again: ddc.py light %s off' % a[1])
         n += 1
     if not n: raise L.Err('no matching monitor')
 if __name__ == '__main__':

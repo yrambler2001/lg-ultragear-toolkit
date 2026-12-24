@@ -10,7 +10,7 @@ firmware dumps and rescue. Not made or supported by LG. "UltraGear" is a tradema
 ## What you get
 
 - **Brightness 0 is completely dark** instead of fairly bright, with finer steps just above it.
-- **Light control from the Mac** over the normal video cable: 0 (dark) and about 850 values from 0.4% of the original minimum up. The monitor fades there by itself.
+- **Light control from the Mac** over the normal video cable: like the brightness slider, but with decimals and a smooth fade. About 850 different values instead of 101.
 - **The original firmware stays** in the monitor's second memory bank, so you can go back.
 
 | | 27GP95R | 27GP950 |
@@ -60,18 +60,18 @@ Over the video cable, no USB needed. Works with both monitors connected.
 
 ```
 python3 ddc.py                       # all monitors: version, brightness, own light value
-python3 ddc.py light 27GP950 1.5     # 1.5% of the original minimum; 0.4 to 545 (the original maximum)
-python3 ddc.py light 27GP950 0       # fade to completely dark
+python3 ddc.py light 27GP950 10.5    # like the brightness slider, 0 (dark) to 100, but decimals work too
 python3 ddc.py light 27GP950 off     # back to the brightness of the monitor's menu
 ```
 
+- `light 10` gives the same light as brightness 10 in the normal picture modes. In between there are about 25 steps per slider step up to 16, then 7, and 2 to 4 above 30.
 - The monitor fades by itself, usually in about a second. A new value during a fade is fine.
 - `light 0` also makes the monitor's menu dark. `off`, any other light value or cutting the power brings the picture back.
 - While a light value is active, the menu's and BetterDisplay's brightness have no effect. It is forgotten when the monitor loses power.
-- From very low light the first steps up are visible, because the LED current can only be 1, 2, 3 and so on there.
+- From very low light the first steps up are visible, because the LED current can only be 1, 2, 3 and so on there. Everything between 0 and 1 is the darkest light.
 - `ddc.py pair MODEL LEVEL CURRENT` sets the two raw numbers directly, without a fade.
 
-For your own programs: DDC/CI command `E1` = light (5100 = original minimum, at most 27795, 0 = off, 1 to 19 count as 20), `E0` = level x 256 + LED current; current 0 is dark.
+For your own programs: DDC/CI command `E1` = light (5100 = original minimum, at most 27795, 1 to 19 = dark, 0 = off; the first version has no dark), `E0` = level x 256 + LED current; current 0 is dark.
 
 ## Dump the firmware over USB
 
