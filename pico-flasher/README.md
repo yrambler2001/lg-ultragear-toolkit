@@ -1,6 +1,8 @@
 # Flash access through an RP2040
 
-Reads and writes the monitor's 16 MB flash chip (GD25Q128, ID `c84018`, 3.3 V) on the board. Used to recover the 27GP95R.
+Reads and writes the monitor's 16 MB flash chip (GD25Q128, ID `c84018`, 3.3 V) while it is on the board. Used to recover the 27GP95R and to write its
+patched firmware. The monitor must be open. `boot-a` and `flash` support **only the 27GP95R**. To patch a working monitor without opening it, use USB: see
+the [main README](../README.md).
 
 | Flash pin | Signal | RP2040 |
 |---|---|---|
@@ -14,12 +16,12 @@ Reads and writes the monitor's 16 MB flash chip (GD25Q128, ID `c84018`, 3.3 V) o
 | 8 | 3.3 V | from the monitor, which stays plugged in. Do not connect it to the RP2040 |
 
 ## Setting up a new RP2040
-1. Hold BOOTSEL while plugging it in, then `picotool load -v -x RPI_PICO-20260824-v1.29.0.uf2` (or copy the file to `RPI-RP2`).
-2. `python3 picoflash.py install` copies `pf.py` and `main.py`. Install again after every change to them.
+1. Download MicroPython for the RP2040 from [micropython.org](https://micropython.org/download/RPI_PICO/) (used here: v1.29.0; the file is not in git).
+2. Hold BOOTSEL while plugging the board in, then `picotool load -v -x RPI_PICO-20260824-v1.29.0.uf2` (or copy the file to `RPI-RP2`).
+3. `python3 picoflash.py install` copies `pf.py` and `main.py`. Install again after every change to them.
 
 | File | Use |
 |---|---|
-| `RPI_PICO-20260824-v1.29.0.uf2` | official MicroPython for the RP2040, from micropython.org |
 | `pf.py`, `main.py` | our program on the RP2040. All pins are disconnected unless a command runs |
 | `picoflash.py` | the command on the Mac. Without arguments it lists everything |
 
@@ -35,7 +37,7 @@ HOLD pin low during power-up, so the CPU finds no program and gets stuck:
 3. In another terminal, in this folder: `touch go`. It writes only if the lines are quiet for 5 s, checks both banks, and
    selects bank B last. Then unplug the monitor for 10 s.
 
-Took about a minute with 2 changed blocks.
+Took about a minute with 2 changed blocks, a few minutes for a complete new firmware.
 
 ## Findings
 - Drive strength: 2 mA is too weak, because the stuck CPU holds CS and CLK low. 8 mA works.
@@ -43,4 +45,3 @@ Took about a minute with 2 changed blocks.
 - Status `8c` = `f00000-ffffff` write-protected by the monitor's firmware. Fine: nothing is written there.
 - Keep the RP2040 powered while its wires are on the monitor.
 - `write` (a whole 16 MB file) has not been used on the monitor yet. `boot-a`, `flash` and `read` have.
-- `27gp95r_after_failure_2026-12-24.bin` is a private dump (serial number, probably HDCP keys).

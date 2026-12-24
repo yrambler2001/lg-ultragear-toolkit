@@ -12,11 +12,11 @@ Confidence labels:
 | Disassembly and C pseudocode | Works for all programs (`bin2src/`), see `bin2src/README.md` |
 | Unpack both models | Works (`unpack.js`) |
 | Repack both models | Works, unedited round trip is byte-identical (`pack.js`) |
-| Flashing a repacked image | **Works over USB on the 27GP95R** (`usb-update/lgflash.py`, 2026-12-23): it starts normally. 27GP950 not tried |
+| Flashing a repacked image | **Works over USB on the 27GP95R** (2026-12-23) **and the 27GP950** (2026-12-24) with `usb-update/lgflash.py`: both start normally |
 | Service menu | Sequence found, owner confirmed it works |
 | Colour after panel swap | Calibration slots found; LG Calibration Studio not tried yet |
-| Brightness code | Found: DDC/CI and backlight path traced, 0% = level 20 of 109 (panel table). **Confirmed on the 27GP95R:** changing it works |
-| Brightness below 0% | First two builds patched a table that is overwritten at startup: no effect. **Works on the 27GP95R** by lowering the LED current. Installed and confirmed. Use `usb-update/patch.py` |
+| Brightness code | Found: DDC/CI and backlight path traced, 0% = level 20 of 109 (panel table). **Confirmed on both:** changing it works |
+| Brightness below 0% | **Works on both monitors** by lowering the LED current, with a fade and light control over DDC/CI. How to use it: `README.md` |
 
 ## Files
 
@@ -29,7 +29,7 @@ Confidence labels:
 
 ## Tools
 
-Node 22.2 or newer, no npm packages. Run from `lg-mon/`. The originals in `fw/` are only read.
+Node 22.2 or newer, no npm packages. Run from the main folder. The originals in `fw/` are only read.
 
 ```
 node unpack.js [-o outDir] [dump.bin | directory ...]              # default: ./fw -> ./unpacked
@@ -210,10 +210,9 @@ Calibration will not fix uneven brightness or tint across the screen.
 ## Brightness below 0%
 
 1. **Service menu:** `Init Backlight` and `Backlight Dimming` might be relevant. Their effect is unknown.
-2. **Firmware patch, done on the 27GP95R (`README.md`, `usb-update/README.md`):** lower the 0% point of the curve, see the next section.
-   - The LEDs may flicker, light unevenly or cut out at very low current. The lowest stable level is unknown.
-   - Keep 0% at the lowest stable level instead of off, otherwise the on-screen menu goes dark too.
-   - First test: panel table 20 -> 5 (a quarter of the stock minimum). 2 would be 10% of it.
+2. **Firmware patch, done on both monitors (`README.md`):** lower the LED current, see the next section.
+   - Lowering the level alone does not help: below about 17-19 it has no effect. The LED current goes lower.
+   - No flicker seen at low current. At brightness 0 the current is 0, so the on-screen menu is dark too.
    - DDC/CI alone (BetterDisplay's hardware brightness) cannot go lower: 0 is its lowest value and the
      firmware turns it into 255.
 

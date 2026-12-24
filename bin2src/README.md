@@ -1,5 +1,7 @@
 # bin2src
 
+**The output is LG's copyrighted code: keep it private.** It goes to `src/`, which git ignores.
+
 Turns a flash dump of the LG 27GP950 / 27GP95R into assembly and C-like pseudocode.
 
 ```

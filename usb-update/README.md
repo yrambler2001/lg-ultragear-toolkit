@@ -1,14 +1,15 @@
-# Changing the minimum backlight of the LG 27GP950 / 27GP95R over USB
+# USB patcher: technical details
 
-## Where we are (2026-12-24)
-- **27GP95R: now runs `..SV4.15_DV39_MIN20_FADE0.zip`** from bank B (fades tested over the video cable). Before that `..SV4.12_DV39_MIN20_DIM0.zip`; the owner confirms it works: 0 is
-  completely dark, no flicker, 1 to 0 fades over up to 2 seconds. The original 4.02 is in bank A.
-  It was written through the RP2040 (`../pico-flasher`), because an earlier build had stopped the monitor from starting.
-- **27GP950: runs `..SV4.08_DV51_NV6.07_MIN20_FADE0.zip`** from bank B, written over USB with the code of `patch.py --cmd` (21 minutes, 48 seconds per block).
-  Starts, fades tested over the video cable. The original 4.07 is in bank A.
-- `patch.py restore` has not been needed on a real 27GP950 yet, and `../pico-flasher` supports only the 27GP95R.
+How to install the patch, control the light and make a dump is in the [main README](../README.md). This file has the rest.
 
-### What went wrong on the way
+## State (2026-12-24)
+- **27GP95R:** `..SV4.15..MIN20_FADE0` in bank B, original 4.02 in bank A. Written through the RP2040 (`../pico-flasher`), because an earlier build had
+  stopped the monitor from starting. Fades checked by the owner and over the video cable.
+- **27GP950:** `..SV4.08..MIN20_FADE0` in bank B, original 4.07 in bank A. Written over USB with the code of `patch.py --cmd` (48 seconds per block). Fades
+  checked over the video cable.
+- Not used on a real monitor yet: `patch.py restore` (its `switch-old` step worked on the 27GP95R), `dump_usb.py`, `ddc.py brightness`.
+
+## What went wrong on the way
 | Build | Result | Reason |
 |---|---|---|
 | MIN128, FLATTEST | no effect | changed the general table, which is overwritten by the panel's table at every start |
@@ -18,21 +19,14 @@
 
 `lgflash.py` now refuses images the boot loader could not unpack. Files named `DONOTUSE_...` in `obsolete/` would not start.
 
-## Tools (Python 3 on an Apple Silicon Mac, no extra packages)
+## Low-level tools
 | File | Use |
 |---|---|
-| `patch.py` | **Start here.** Guided patch and restore: `status`, `patch`, `restore`, `build MODEL` |
-| `make_package.py` | **Makes the brightness patch.** `make_package.py 27GP95R --level 20 --dim 0 --version 4.12`. Needs node. Offline |
-| `lgflash.py` | `info`, `read`, `plan`, `write`, `rewrite`, `switch-old` over the monitor's USB cable |
-| `ddc.py` | versions and brightness of all monitors over the video cable; `ddc.py brightness 27GP95R 0` |
-| `patch.py --fine`, `--cmd` | `--fine`: finer steps near 0. `--cmd`: also adds the DDC commands `E1` (light, fades by itself: `ddc.py light 27GP95R 1.5` / `off`) and `E0` (`ddc.py pair`) |
-| `dump_usb.py` | full 16 MB dump over USB, about 2.5 hours for the 27GP950: `dump_usb.py 27GP950 ../fw/27gp950_new.bin` (or 27GP95R, about 50 minutes). Saves as it goes and continues after a stop. `test_dump.py` tests it on a simulated monitor with faults. **Not run on a real monitor yet** |
-| `read_test.py` | read-only flash test against the dump |
-| `test_patch.py` | the same for `patch.py` |
+| `lgflash.py` | `info`, `read`, `plan`, `write`, `rewrite`, `switch-old` over USB. `patch.py` uses it |
+| `make_package.py` | makes the packages, offline, needs node: `make_package.py 27GP95R --level 20 --dim 0 --fine --cmd --version 4.15` |
+| `read_test.py` | quick read-only flash test against the dump |
 | `rescue.py` | waits for a monitor that no longer starts to show up on USB and selects bank A. Did not help when it was needed: the monitor never appeared |
-| `test_lgflash.py` | tests `lgflash.py` on a simulated monitor, never opens USB. Run it after every change |
-
-`switch-old` works on the 27GP95R. `ddc.py brightness` has not been used on a real monitor yet.
+| `test_lgflash.py`, `test_patch.py`, `test_dump.py` | tests on a simulated monitor, never open USB |
 
 ## Packages
 | File | Monitor | Contents |
@@ -52,7 +46,7 @@
 - LG's OnScreen Control should also accept these files ("Open", one monitor connected). Not tested. The 27GP95R ones have
   no NXP file, so it may report an error at the end.
 
-## Procedure
+## Procedure with `lgflash.py`
 1. USB and video cable connected, BetterDisplay closed, Mac on power, use the Mac's own screen.
 2. `info`, then `plan PACKAGE.zip`, then `write PACKAGE.zip --yes-write`. Do not touch the monitor or cables.
 3. Unplug the monitor's **power cable** for 10 s after every `read`, `write`, `switch-old` or failed attempt. The power

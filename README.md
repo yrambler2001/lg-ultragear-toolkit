@@ -1,64 +1,113 @@
 # LG UltraGear toolkit (unofficial)
 
-Tools for the LG 27GP950 and 27GP95R: brightness below the factory minimum, fine light control from a Mac, firmware dumps and rescue.
-Not made or supported by LG. "UltraGear" is a trademark of LG.
+Tools for the LG **27GP950** and **27GP95R**: a backlight that goes far below the factory minimum, fine light control from a Mac,
+firmware dumps and rescue. Not made or supported by LG. "UltraGear" is a trademark of LG.
 
 > **Risk:** this changes monitor firmware. One early build stopped a monitor from starting, and it had to be opened and repaired with an RP2040.
-> Everything has run on only two monitors, one of each model, with firmware 4.02 (27GP95R) and 4.07 (27GP950). There is no tested rescue for the 27GP950.
+> A monitor whose patched firmware does not start does **not** go back by itself and cannot be reached over USB.
+> Everything has run on only two monitors, one of each model, with firmware 4.02 (27GP95R) and 4.07 (27GP950). The rescue tool supports only the 27GP95R.
 
-**Private files:** `fw/` (flash dumps) and the firmware packages in `usb-update/` are needed by the tools and tests, but are not in git and must
-never be published. After cloning, run `git config core.hooksPath .githooks`, which refuses commits with such files.
+## What you get
 
-## LG 27GP950 / 27GP95R: brightness below the factory minimum
+- **Brightness 0 is completely dark** instead of fairly bright, with finer steps just above it.
+- **Light control from the Mac** over the normal video cable, in steps down to about 0.02% of the original minimum. The monitor fades there by itself.
+- **The original firmware stays** in the monitor's second memory bank, so you can go back.
 
-The original firmware never goes below a fairly bright backlight at 0%. This project patches it. Status 2026-12-24:
-**installed and working on both monitors** (27GP95R reports 4.15, 27GP950 reports 4.08): 0 is dark, finer steps near 0, and light control from the Mac with fades:
-`usb-update/ddc.py light 27GP950 1.5` (% of the original minimum), `off` = normal brightness.
+| | 27GP95R | 27GP950 |
+|---|---|---|
+| Original firmware | 4.02 | 4.07 |
+| Installed now (`--cmd`), works | 4.15 | 4.08 |
+| Time to write over USB | 8 to 12 minutes | 21 to 24 minutes |
+| Rescue with an RP2040 | worked | not supported yet |
 
-### Quick start (over the monitor's USB cable, on a Mac)
+The numbers differ only because the tools tell the models apart by version. Both have the same patch.
+
+## Install the patch
+
+Needs an Apple Silicon Mac, Python 3 and node. The packages must be in `usb-update/` (see *Private files*).
 
 ```
 cd usb-update
-python3 patch.py status        # which monitor and firmware
-python3 patch.py               # patch: 0 = no LED current
-python3 patch.py --cmd         # installed on both: finer steps near 0 and the DDC commands for ddc.py light
-python3 patch.py restore       # back to the original firmware
+python3 patch.py status        # which monitor and firmware, changes nothing
+python3 patch.py --cmd         # install
 ```
 
-1. Connect one monitor by USB **and** video. Close BetterDisplay. Set the brightness to about 30.
-2. Run `patch.py` and type the model name to confirm. It takes 8 to 12 minutes on the 27GP95R, 21 to 24 on the 27GP950.
-3. Unplug the monitor's **power cable** for 10 seconds, then run `patch.py status` again.
+1. Connect one monitor by USB **and** video. Close BetterDisplay and LG OnScreen Control, keep the Mac on power.
+2. Run the command and type the model name to confirm. Do not touch the monitor or its cables until it is done.
+3. Unplug the monitor's **power cable** for 10 seconds (the power button is not enough). `patch.py status` must then show the new version.
 
-Needs Python 3 and node, nothing else. **Risk:** if a patched firmware does not start, the monitor does not go back by itself
-and is not reachable over USB. Recovery then needs the RP2040 tool below or a flash programmer, with the monitor opened.
-
-### What the patch does
-
-Light = level x LED current. The original always uses full current (255) and lowers only the level, which has a floor: levels
-below about 17-19 all look the same. The patch keeps the levels and makes the current follow the brightness:
-`current = 8 x brightness`, at most 255.
-
-| Brightness | Original | Patched |
+| Command | Brightness in the monitor's menu | Light control from the Mac |
 |---|---|---|
-| 0 | 100% | 0 |
-| 5 | 124% | about 20% |
-| 10 | 150% | about 47% |
-| from 32 | same | same |
+| `patch.py --cmd` (**recommended**) | 0 is dark, fine steps near 0 | yes |
+| `patch.py --fine` | the same | no |
+| `patch.py` | 0 is dark, coarser steps near 0 | no |
 
-**Seen on the 27GP95R:** 0 is completely dark, no flicker.
+Light compared with the original minimum (calculated, not measured):
 
-Percent of the original minimum, calculated, not measured. It is 26 bytes of code and the version number.
+| Brightness | 0 | 1 | 2 | 3 | 5 | 10 | 16 | 32 and up |
+|---|---|---|---|---|---|---|---|---|
+| Original | 100% | 105% | 110% | 115% | 125% | 150% | 180% | 260% and up |
+| `--cmd`, `--fine` | 0 | 0.4% | 1.7% | 4% | 12% | 59% | as original | as original |
+| `patch.py` | 0 | 3% | 7% | 11% | 20% | 47% | 90% | as original |
 
-### Folders
+**Go back:** `python3 patch.py restore`, then unplug the power for 10 seconds. The step it uses has worked on the 27GP95R; on the 27GP950 only in simulation.
+Do not let LG's OnScreen Control update the firmware: that could replace the patch.
+
+## Control the light from the Mac
+
+Over the video cable, no USB needed. Works with both monitors connected.
+
+```
+python3 ddc.py                       # all monitors: version, brightness, own light value
+python3 ddc.py light 27GP950 1.5     # 1.5% of the original minimum; 0.4 to 545 (the original maximum)
+python3 ddc.py light 27GP950 off     # back to the brightness of the monitor's menu
+```
+
+- The monitor fades by itself, usually in about a second. A new value during a fade is fine.
+- While a light value is active, the menu's and BetterDisplay's brightness have no effect. It is forgotten when the monitor loses power.
+- From very low light the first steps up are visible, because the LED current can only be 1, 2, 3 and so on there.
+- `ddc.py pair MODEL LEVEL CURRENT` sets the two raw numbers directly, without a fade.
+
+For your own programs: DDC/CI command `E1` = light (5100 = original minimum, at most 27795, 0 = off), `E0` = level x 256 + LED current.
+
+## Dump the firmware over USB
+
+```
+python3 dump_usb.py 27GP950 ../fw/27gp950_new.bin      # about 2.5 hours, 27GP95R about 50 minutes
+python3 dump_usb.py check ../fw/27gp950_new.bin        # check a dump, no monitor needed
+```
+
+Read-only. Saves every 64 KB and continues after a stop with the same command. Afterwards unplug the power cable for 10 seconds.
+Tested on a simulated monitor with faults, **not yet on a real one**.
+
+## If the monitor does not start
+
+- **27GP95R:** open it, connect an RP2040 to the flash chip and select the original firmware, see [`pico-flasher/`](pico-flasher/README.md). This has worked.
+- **27GP950:** the same should work, but `picoflash.py` does not support it yet. Keep the dump safe; a flash programmer can write it back.
+
+## How the patch works
+
+Light = backlight level x LED current. The original always uses full current (255) and lowers only the level, and below about 17-19 the level has no
+effect. The patch also lowers the current: brightness x brightness with `--cmd` and `--fine`, 8 x brightness otherwise, at most 255.
+That part is 26 bytes of code. `--cmd` adds about 1 KB for the two DDC commands and the fade, in place of an unused menu page.
+
+The new firmware goes into the spare bank B. Every block is read back and compared, and only then is bank B selected.
+More in [`usb-update/README.md`](usb-update/README.md) and [`NOTES.md`](NOTES.md).
+
+## Folders
 
 | Path | Contents |
 |---|---|
-| `usb-update/` | the patcher, flashing over USB, ready packages, tests, logs. See its `README.md` |
-| `pico-flasher/` | RP2040 firmware and tool for reading, writing and rescuing through the flash chip. See its `README.md` |
-| `NOTES.md` | everything learned about the firmware: memory map, brightness code, banks, protocols |
+| [`usb-update/`](usb-update/README.md) | everything above. Its README has the details: low-level tools, packages, banks, USB protocol, what went wrong |
+| [`pico-flasher/`](pico-flasher/README.md) | read, write and rescue through the flash chip with an RP2040 |
+| [`NOTES.md`](NOTES.md) | everything learned about the firmware: memory map, brightness code, protocols |
 | `unpack.js`, `pack.js` | take a flash dump apart and put it together again |
-| `bin2src/`, `src/` | turn a dump into assembly and C-like code, and the result |
-| `fw/` | original dumps. **Keep them safe** |
+| [`bin2src/`](bin2src/README.md) | turn a dump into assembly and C-like code |
 
-**Private:** `fw/`, `unpacked/`, `packed/`, `src/` and `pico-flasher/*after_failure*.bin` contain serial numbers and probably
-HDCP keys. The firmware packages are LG's copyrighted code. Do not publish any of them.
+**Tests** never touch a monitor, but need the private dumps and packages: `test_lgflash.py`, `test_patch.py` and `test_dump.py` in `usb-update/`.
+Run them after every change to the tools.
+
+## Private files
+
+Dumps (`fw/`), unpacked or decompiled firmware, packages and logs are not in git and must never be published: they contain serial numbers,
+probably HDCP keys, and LG's copyrighted code. After cloning, run `git config core.hooksPath .githooks`, which refuses commits with such files.
