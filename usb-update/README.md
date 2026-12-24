@@ -26,7 +26,7 @@ How to install the patch, control the light and make a dump is in the [main READ
 | `make_package.py` | makes the packages, offline, needs node: `make_package.py 27GP95R --level 20 --dim 0 --fine --cmd --version 4.15` |
 | `read_test.py` | quick read-only flash test against the dump |
 | `rescue.py` | waits for a monitor that no longer starts to show up on USB and selects bank A. Did not help when it was needed: the monitor never appeared |
-| `test_lgflash.py`, `test_patch.py`, `test_dump.py` | tests on a simulated monitor, never open USB |
+| `test_lgflash.py`, `test_patch.py`, `test_dump.py`, `test_ddc.py` | tests on a simulated monitor, never open USB. `test_ddc.py` runs the machine code of the built package |
 
 ## Packages
 | File | Monitor | Contents |

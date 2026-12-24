@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Offline test of ddc.py's light commands: runs the machine code of a built package. Never talks to a monitor.  python3 test_ddc.py [27GP950|27GP95R]"""
+import functools, glob, os, sys
+import ddc, lgflash as L, make_package as K
+HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; sx = lambda v, b: v - (1 << b) if v >> (b - 1) & 1 else v; MASK = 0xffffffff
+class Cpu:
+    """the few AEON R2 instructions the added code uses; functions of the original firmware are Python stand-ins"""
+    def __init__(s, app, x): s.a, s.x, s.M = app, x, {}
+    def w(s, a, v, n): [s.M.__setitem__(a + k, v >> 8 * k & 255) for k in range(n)]
+    def r(s, a, n): return sum(s.M.get(a + k, 0) << 8 * k for k in range(n))
+    def run(s, pc, args, stubs):
+        R = [0] * 32; R[1], R[9] = 0x7000000, 0x1234; R[3:3 + len(args)] = args
+        for _ in range(3000):
+            if pc == 0x1234: return R[3]
+            if pc in stubs: R[3] = stubs[pc](R) or 0; pc = R[9]; continue
+            assert s.x['room'] <= pc < s.x['room'] + s.x['size'], hex(pc); o = pc - 0x203800; h = s.a[o]; n = 2 if h >> 5 == 4 else 3 if h >> 7 == 0 else 4; w = int.from_bytes(s.a[o:o + n], 'big'); nx = pc + n
+            if n == 2:
+                t, d, i = w >> 10, w >> 5 & 31, w & 31
+                if w == 0x8529: nx = R[9]
+                else: R[d] = {0x26: lambda: sx(i, 5), 0x27: lambda: R[d] + sx(i, 5), 0x22: lambda: R[i], 0x23: lambda: R[d] + R[i]}[t]() & MASK
+            elif n == 3:
+                t, d, a, i = w >> 18, w >> 13 & 31, w >> 8 & 31, w & 255
+                if t == 8: nx = pc + sx(w >> 2 & 255, 8) if (R[d] == 0) == (w & 3 == 0) else nx
+                elif t == 6: s.w(R[a] + i, R[d], 1)
+                elif t == 3 and i & 3 == 0: s.w(R[a] + i, R[d], 4)
+                else: R[d] = {0x13: lambda: R[a] >> (i >> 3) if i & 7 else R[a] << (i >> 3), 7: lambda: R[a] + sx(i, 8), 0x14: lambda: R[a] | i, 0x15: lambda: R[a] & i, 4: lambda: s.r(R[a] + i, 1), 3: lambda: s.r(R[a] + (i & ~3), 4),
+                              0x10: lambda: {3: lambda: R[a] * R[i >> 3], 1: lambda: R[a] // R[i >> 3], 5: lambda: R[a] - R[i >> 3]}[i & 7]()}[t]() & MASK
+            else:
+                t, d, a, i = w >> 26, w >> 21 & 31, w >> 16 & 31, w & 0xffff; ad = R[a] + sx(i & ~1 if t in (0x3a, 0x3b) else i, 16) & MASK
+                if t == 0x39: nx = pc + sx(w & 0x3fffffe, 26) // 2; R[9] = R[9] if w & 1 else pc + 4
+                elif t == 0x35: nx = pc + sx(i >> 3, 13) if {2: R[d] == R[a], 6: R[d] != R[a], 5: R[d] > R[a], 1: R[d] <= R[a]}[i & 7] else nx
+                elif t in (0x3e, 0x3b): s.w(ad, R[d], 1 if t == 0x3e else 2)
+                else: R[d] = {0x30: lambda: (w >> 5 & 0xffff) << 16, 0x32: lambda: R[a] | i, 0x3f: lambda: ad, 0x3c: lambda: s.r(ad, 1), 0x3a: lambda: s.r(ad, 2)}[t]() & MASK
+            pc = nx
+        raise AssertionError('endless loop')
+@functools.cache
+def firmware(model): return L.app(L.load(glob.glob(HERE + 'MODEL_%s_*_FADE0.zip' % model)[0])[1])
+class Mon:
+    """monitor with the --cmd firmware; every DDC message lets some 20 ms updates pass, every seventh message is lost"""
+    W, MSG, OUT = 0x6000000, 0x6100000, 0x6200000
+    def __init__(s, model, bright, lose=True):
+        s.x = K.X[model]; s.lab = K.cmd_code(s.x)[1]; s.c = Cpu(firmware(model), s.x); s.b, s.n, s.lose, s.q, s.out = bright, 0, lose, 0, b''
+        s.shown = s.normal(); s.seen = [s.shown]
+    def normal(s):
+        x = ((s.b * 255 + 51) // 100 * 1000 + 128) // 255; l = 20 + (x * 30 + 151) // 300 if x < 300 else 50 + ((x - 300) * 45 + 251) // 500 if x < 800 else 95 + ((x - 800) * 14 + 101) // 200; return l, min(255, s.b * s.b)
+    def update(s):
+        c, W = s.c, s.W; l, n = s.normal(); c.w(W + 0x1a0, 2, 2); c.w(W + 0x21c, n, 1); c.w(W + 0x199, s.shown[1], 1); c.w(W + 0x214, 1, 2); c.w(W + 0x216, 1, 2)
+        for k in range(2): c.w(W + 0xdc + 2 * k, s.shown[0], 2); c.w(W + 0x1a2 + 2 * k, l, 2)
+        c.run(s.lab['work'], [W], {s.x['work']: lambda R: 0}); tl, tn, st = c.r(W + 0x1a2, 2), c.r(W + 0x21c, 1), c.r(W + 0x216, 2); go = lambda a, b, k: b if abs(a - b) <= k else a + (k if b > a else -k)
+        new = go(s.shown[0], tl, st), go(c.r(W + 0x199, 1), tn, 1); s.seen += [(new[0], s.shown[1]), new] if new[0] != s.shown[0] and new[1] != s.shown[1] else [new]; s.shown = new       # level is sent first
+    def settle(s, k=400):
+        same = 0
+        for _ in range(k):
+            old = s.shown; s.update(); same = same + 1 if s.shown == old else 0
+            if same == 8: return                                           # a fade never pauses that long
+    def write(s, a, d, opt=3):
+        for _ in range(4): s.update()
+        s.n += 1; d = bytes(d); c = s.c
+        if s.lose and s.n % 7 == 0: return
+        for k, y in enumerate(d): c.w(s.MSG + k, y, 1)
+        if d[2] == 3: c.run(s.lab['set'], [s.MSG], {s.x['set']: lambda R: setattr(s, 'b', d[5]) if d[3] == 0x10 else None}); return
+        def get(R):
+            v = {0x10: (0, s.b)}.get(d[3], (0, 0))
+            for k, y in enumerate((0x6e, 0x88, 2, 0, d[3], 1, 0, 100, *v)): c.w(s.OUT + k, y, 1)
+            return 8
+        def csum(R):
+            z = 0x50
+            for k in range(10): z ^= c.r(s.OUT + k, 1)
+            return z
+        def orig(R): get(R); c.w(s.OUT + 10, csum(R), 1); return 8
+        c.run(s.lab['get'], [s.MSG, s.OUT], {s.x['get']: orig, s.x['sum']: csum}); s.out = bytes(c.r(s.OUT + k, 1) for k in range(11))
+    def read(s, a, n): s.update(); return s.out[:n]
+light = lambda p: p[0] * p[1]
+def check(model):
+    t = [0.]; ddc.time = type('T', (), dict(time=staticmethod(lambda: t[0]), sleep=staticmethod(lambda x: t.__setitem__(0, t[0] + x)))); n = 0
+    for lose in (False, True):
+        for bright in (0, 1, 2, 5, 10, 16, 40, 100):
+            for first in (None, 0, .4, .6, 4, 5, 40, 545):
+                s = Mon(model, bright, lose); m = L.Monitor(s, ddc.time.sleep); settle = s.settle
+                if first is not None: ddc.set_light(m, first); settle()
+                a = light(s.shown); s.seen = [s.shown]; assert ddc.set_light(m, 0) == 0; settle(20); v = [light(p) for p in s.seen]
+                assert s.shown == (20, 0) and max(v) <= a and tuple(m.vcp(ddc.PAIR)) == (20, 0), (bright, first, s.shown, a, max(v))      # dark, and never brighter on the way
+                s.seen = []; ddc.set_light(m, 0); s.b = 50; settle(20); assert all(light(p) == 0 for p in s.seen); s.b = bright        # again, and menu changes: stays dark
+                s.seen = [s.shown]; ddc.set_light(m, 1.5); settle(); assert abs(light(s.shown) / 51 - 1.5) < .05 and max(map(light, s.seen)) <= 82
+                ddc.set_light(m, 0); settle(20); assert light(s.shown) == 0; ddc.set_light(m, None); settle(); assert s.shown == s.normal() and tuple(m.vcp(ddc.PAIR)) == (0, 0); n += 1
+    for bad in (.1, .38, -1, 546):
+        try: ddc.set_light(m, bad); raise AssertionError(bad)
+        except L.Err: pass
+    print('PASS %s: %d starting points: light 0 is dark without a flash, also with lost messages; stays dark; other values and off work afterwards' % (model, n))
+if __name__ == '__main__':
+    for x in sys.argv[1:] or ('27GP950', '27GP95R'): check(x)

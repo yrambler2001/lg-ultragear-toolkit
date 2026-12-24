@@ -278,6 +278,7 @@ entry: panel type 5, LM270WR8-SSA1. The configuration word `0287` >> 7 = 5 selec
   - **`E1` = light, the monitor fades by itself.** Value = level x current, 20 to 27795 (5100 = original minimum, 27795 = original SDR maximum); 0 = fade
     back to normal brightness. Get returns the wanted value.
   - `E0` = both numbers at once without a fade: level x 256 + LED current, 0 = normal brightness. Get returns what is shown now, so it can be used to watch a fade.
+  - `ddc.py light 0` needs both: `E1` cannot mean dark (0 = normal, 1 to 19 count as 20), so the Mac fades to 20 with `E1`, then sends `E0` = level 20, current 0.
   - Values above the SDR maximum are ignored. Zones the firmware switched off stay off. All forgotten when the power goes.
   - **Why a fade:** the backlight update runs every 20 ms and sends one number per run, level first. When both change at once, new level x old current is lit
     for 20 ms (100% -> 1% passed through 255%). The fade changes only one number per update, about 1/16 of the light per step.

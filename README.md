@@ -60,15 +60,17 @@ Over the video cable, no USB needed. Works with both monitors connected.
 ```
 python3 ddc.py                       # all monitors: version, brightness, own light value
 python3 ddc.py light 27GP950 1.5     # 1.5% of the original minimum; 0.4 to 545 (the original maximum)
+python3 ddc.py light 27GP950 0       # fade to completely dark
 python3 ddc.py light 27GP950 off     # back to the brightness of the monitor's menu
 ```
 
 - The monitor fades by itself, usually in about a second. A new value during a fade is fine.
+- `light 0` also makes the monitor's menu dark. `off`, any other light value or cutting the power brings the picture back.
 - While a light value is active, the menu's and BetterDisplay's brightness have no effect. It is forgotten when the monitor loses power.
 - From very low light the first steps up are visible, because the LED current can only be 1, 2, 3 and so on there.
 - `ddc.py pair MODEL LEVEL CURRENT` sets the two raw numbers directly, without a fade.
 
-For your own programs: DDC/CI command `E1` = light (5100 = original minimum, at most 27795, 0 = off), `E0` = level x 256 + LED current.
+For your own programs: DDC/CI command `E1` = light (5100 = original minimum, at most 27795, 0 = off, 1 to 19 count as 20), `E0` = level x 256 + LED current; current 0 is dark.
 
 ## Dump the firmware over USB
 
@@ -104,7 +106,7 @@ More in [`usb-update/README.md`](usb-update/README.md) and [`NOTES.md`](NOTES.md
 | `unpack.js`, `pack.js` | take a flash dump apart and put it together again |
 | [`bin2src/`](bin2src/README.md) | turn a dump into assembly and C-like code |
 
-**Tests** never touch a monitor, but need the private dumps and packages: `test_lgflash.py`, `test_patch.py` and `test_dump.py` in `usb-update/`.
+**Tests** never touch a monitor, but need the private dumps and packages: `test_lgflash.py`, `test_patch.py`, `test_dump.py` and `test_ddc.py` in `usb-update/`.
 Run them after every change to the tools.
 
 ## Private files

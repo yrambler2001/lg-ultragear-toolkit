@@ -3,7 +3,7 @@
 
   python3 ddc.py                       show model, firmware version, banks and brightness of every monitor
   python3 ddc.py brightness 27GP95R 0  set brightness (0-100) on that model
-  python3 ddc.py light 27GP95R 1.5     light in % of the original minimum, 0.4 to 545 (original maximum); "off" = back to normal brightness. The monitor fades by itself.
+  python3 ddc.py light 27GP95R 1.5     light in % of the original minimum, 0.4 to 545 (original maximum); 0 = dark, "off" = back to normal brightness. The monitor fades by itself.
   python3 ddc.py pair 27GP95R 20 7     the two raw numbers: backlight level (20-255) and LED current (0-255, 0 = dark).
                                        At once, can flash for 20 ms
 light and pair need the FADE firmware (patch.py --cmd). While active, the monitor's own brightness has no effect.
@@ -51,9 +51,20 @@ def set_pair(m, l, n):
     """level and LED current at once, without a fade; (0, 0) = normal brightness"""
     if (l, n) != (0, 0) and not (20 <= l <= 255 and 0 <= n <= 255 and l * n <= TOP): raise L.Err('level 20-255, current 0-255, level x current at most %d' % TOP)
     put(m, PAIR, l << 8 | n)
+def set_dark(m, limit=6):
+    """fade to the lowest light, then LED current 0. The firmware's own light command cannot do that: 0 means "normal" there"""
+    l, n = quick(m, PAIR)
+    if l and n == 0: return 0                                               # dark already
+    if l or quick(m, 0x10)[1]:                                              # not when normal brightness is 0: that is dark, it would light up first
+        put(m, LIGHT, 20); end = time.time() + limit
+        while tuple(quick(m, PAIR)) != (20, 1):
+            if time.time() > end: raise L.Err('the monitor did not finish the fade')
+            time.sleep(.05)
+    set_pair(m, 20, 0); return 0
 def set_light(m, pct):
-    """the monitor fades to pct % of the original minimum by itself; None = fade back to normal brightness"""
-    if pct is not None and not .39 <= pct <= 545: raise L.Err('light is 0.4 to 545 (% of the original minimum)')
+    """the monitor fades to pct % of the original minimum by itself; 0 = dark, None = fade back to normal brightness"""
+    if pct == 0: return set_dark(m)
+    if pct is not None and not .39 <= pct <= 545: raise L.Err('light is 0 (dark) or 0.4 to 545 (% of the original minimum)')
     v = 0 if pct is None else min(TOP, max(20, round(pct * 51))); put(m, LIGHT, v); return v / 51
 def quick(m, code):
     """read with short waits; the normal waits only if that fails"""
@@ -78,7 +89,7 @@ def main(a):
             if i['version'] not in HAS_CMD: raise L.Err('%s runs %d.%02d, this needs the FADE firmware' % (a[1], *i['version']))
             if a[0] == 'pair': set_pair(m, int(a[2]), int(a[3])); print(a[1], 'level %s, current %s' % (a[2], a[3]))
             elif a[2] == 'off': set_light(m, None); print(a[1], 'normal brightness')
-            else: print(a[1], 'light %.2f%% of the original minimum' % set_light(m, float(a[2])))
+            else: x = set_light(m, float(a[2])); print(a[1], 'light %.2f%% of the original minimum' % x if x else 'dark. Light again: ddc.py light %s off' % a[1])
         n += 1
     if not n: raise L.Err('no matching monitor')
 if __name__ == '__main__':
