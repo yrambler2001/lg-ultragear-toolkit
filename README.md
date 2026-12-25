@@ -18,8 +18,8 @@ firmware dumps and rescue. Not made or supported by LG. "UltraGear" is a tradema
 |---|---|---|
 | Original firmware | 4.02 | 4.07 |
 | Version shown with the patch | 4.02, as original | 4.07, as original |
-| On the author's monitors | current patch | an earlier version of it (shows 4.08) |
-| Time to write over USB | 8 to 12 minutes | 21 to 24 minutes |
+| On the author's monitors | works | works |
+| Time to write over USB | 8 to 12 minutes | 21 to 33 minutes |
 | Rescue with an RP2040 | worked | not supported yet |
 
 The patch keeps LG's version number. `patch.py status` asks the monitor itself whether it is patched.

@@ -5,7 +5,7 @@ How to install the patch, control the light and make a dump is in the [main READ
 ## State (2026-12-24)
 - **27GP95R:** `..SV4.02..MIN20_FADE0` in bank B, original 4.02 in bank A. Written through the RP2040 (`../pico-flasher`), because an earlier build had
   stopped the monitor from starting. Fades checked by the owner and over the video cable.
-- **27GP950:** `..SV4.08..MIN20_FADE0` (first fade version) in bank B, original 4.07 in bank A. Written over USB with the code of `patch.py` (48 seconds per block). Fades
+- **27GP950:** `..SV4.07..MIN20_FADE0` in bank B, original 4.07 in bank A. Written over USB with the code of `patch.py` (48 to 65 seconds per block). Fades
   checked over the video cable.
 - Not used on a real monitor yet: `patch.py restore` (its `switch-old` step worked on the 27GP95R), `dump_usb.py`.
 
@@ -32,7 +32,7 @@ How to install the patch, control the light and make a dump is in the [main READ
 | File | Monitor | Contents |
 |---|---|---|
 | `..27GP95R_SV4.02..MIN20_FADE0` | 27GP95R | what `patch.py` installs. **Installed** |
-| `..27GP950_SV4.07..MIN20_FADE0` | 27GP950 | what `patch.py` installs. Not installed yet; the monitor has the first version, 4.08 |
+| `..27GP950_SV4.07..MIN20_FADE0` | 27GP950 | what `patch.py` installs. **Installed** |
 | `..MIN20_FINE0` | both | with `--no-additional-precise-ddc-command`. Not tested in this form |
 | `..27GP95R_SV4.01..STOCK402` | 27GP95R | original 4.02 from the dump. Optional: without it the patcher uses the dump in `fw/` |
 | `..27GP950_SV4.06..STOCK407` | 27GP950 | LG's original 4.07. Optional: without it the patcher uses the dump in `fw/` |

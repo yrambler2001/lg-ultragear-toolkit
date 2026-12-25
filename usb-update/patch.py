@@ -34,7 +34,7 @@ def patch(m, i, ask=input, log=print, mode='FADE'):
     model = i['model']; f, img, res = package(model, mode)
     again = i['spare_bank'] == 1; tag = L.gate(i, model, res, 1 if again else 2)
     log('\nMonitor: %s, running %d.%02d\nPackage: %s' % (model, *i['version'], os.path.basename(f)))
-    log('- The original firmware stays in bank A. The patched one goes to bank B, every block is verified.\n- Takes about %d minutes. Keep the Mac awake and do not touch the monitor or its cables.' % ((24 if again else 21) if model == '27GP950' else 12 if again else 8))
+    log('- The original firmware stays in bank A. The patched one goes to bank B, every block is verified.\n- Takes about %d minutes. Keep the Mac awake and do not touch the monitor or its cables.' % ((33 if again else 28) if model == '27GP950' else 12 if again else 8))
     log('- Set the brightness to about 30 first.' + ' The menu is dark at brightness 0.')
     log('- If the monitor does not start afterwards, it does NOT go back by itself. You then need ../pico-flasher or a programmer.\n')
     confirm(model, ask)
