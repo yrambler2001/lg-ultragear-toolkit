@@ -1,2 +1,5 @@
+"""Runs when the RP2040 starts: every flash wire is an input until the Mac asks for something."""
+
 import pf
-pf.detach()      # every flash wire is an input without pulls until the Mac asks for something
+
+pf.detach()

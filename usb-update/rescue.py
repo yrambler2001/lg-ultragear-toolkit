@@ -1,32 +1,84 @@
 #!/usr/bin/env python3
-"""For a 27GP95R that no longer starts: waits until its USB device appears, even briefly, and at once selects the original
-firmware in bank A. Changes only the boot byte. Skips the 4-minute check, so use it only if bank A was checked before.
+"""For a 27GP95R that no longer starts: select the original firmware when its USB device appears.
 
-  python3 rescue.py --yes-write [MINUTES]     then plug the monitor's power in
+  python3 rescue.py --yes-write [--minutes 15]     then plug the monitor's power in
+
+The device may appear only briefly, so this skips the 4-minute check of bank A. It compares only the
+header of bank A with the original firmware. Changes nothing but the boot byte.
 """
-import sys, time, lgflash as L
-def rescue(m, header, log=print):
-    m.enter(); old = m.rdsafe(L.BOOT, 1)[0]; log('flash chip %s, boot byte %02x' % (m.jedec.hex(), old))
-    if m.rdsafe(0x11000, 32) != header: raise L.Err('bank A is not the original 27GP95R firmware; nothing changed')
-    if old == 0: log('bank A is already selected'); return
-    if old not in (0x01, 0xff): raise L.Err('unexpected boot byte %02x; nothing changed' % old)
-    m.unprotect()
-    for t in range(5):
-        m.boot_byte(0)
-        if m.rdsafe(L.BOOT, 1)[0] == 0: log('boot byte %02x -> 00: the original firmware is selected' % old); return
-    raise L.Err('boot byte not confirmed')
-def main(a):
-    if '--yes-write' not in a: print(__doc__); return 2
-    header = L.load(L.os.path.dirname(L.os.path.abspath(__file__)) + '/MODEL_27GP95R_SV4.01_DV39_STOCK402.zip')[1][0x11000:0x11020]
-    n = [x for x in a if x.isdigit()]; end = time.time() + 60 * int(n[0] if n else 15); last = ''; print('waiting for the monitor on USB', flush=True)
-    while time.time() < end:
-        try: h = L.Hid()
-        except L.Err as e:
-            if 'found 0' not in str(e) and str(e) != last: last = str(e); print(last, flush=True)
-            time.sleep(.2); continue
-        print(time.strftime('%T'), 'USB device found', flush=True); m = L.Monitor(h)
-        try: rescue(m, header); print('Done. Unplug the monitor from power for 10 seconds.'); return 0
-        except L.Err as e: print(time.strftime('%T'), 'try failed:', e, flush=True); time.sleep(.3)
-        if 'nothing changed' in str(sys.exc_info()[1] or ''): return 1
-    print('the monitor did not appear or could not be switched'); return 1
-if __name__ == '__main__': sys.exit(main(sys.argv[1:]))
+
+import argparse
+import time
+
+from lgmonitor import cli, flashing
+from lgmonitor.errors import MonitorError, NoMonitorFound
+from lgmonitor.flash_access import BOOT_BYTE, FlashAccess
+from lgmonitor.image import HEADER
+from lgmonitor.models import MODELS
+from lgmonitor.original_firmware import find_original
+from lgmonitor.usb_bridge import UsbBridge
+
+MODEL = MODELS["27GP95R"]
+HEADER_LENGTH = 32
+ERASED = 0xFF  # an interrupted write leaves the boot byte like this
+
+
+class NotPossible(MonitorError):
+    """Trying again would not help."""
+
+
+def rescue(flash, header, log=print):
+    flash.enter()
+    old = flash.read_confirmed(BOOT_BYTE, 1)[0]
+    log("flash chip %s, boot byte %02x" % (flash.chip_id.hex(), old))
+    if flash.read_confirmed(HEADER, HEADER_LENGTH) != header:
+        raise NotPossible("bank A is not the original 27GP95R firmware; nothing changed")
+    if old == 0x00:
+        log("bank A is already selected")
+        return
+    if old not in (0x01, ERASED):
+        raise NotPossible("unexpected boot byte %02x; nothing changed" % old)
+    flash.unprotect()
+    flashing.set_boot_byte(flash, old, 0x00, log)
+
+
+def wait_and_rescue(header, minutes):
+    deadline = time.time() + 60 * minutes
+    last_problem = ""
+    print("waiting for the monitor on USB", flush=True)
+    while time.time() < deadline:
+        try:
+            bridge = UsbBridge(MODEL.name)
+        except MonitorError as error:
+            if not isinstance(error, NoMonitorFound) and str(error) != last_problem:
+                last_problem = str(error)
+                print(last_problem, flush=True)
+            time.sleep(0.2)
+            continue
+        print(time.strftime("%T"), "USB device found", flush=True)
+        try:
+            rescue(FlashAccess(bridge), header)
+            return
+        except NotPossible:
+            raise
+        except MonitorError as error:
+            print(time.strftime("%T"), "try failed:", error, flush=True)
+            time.sleep(0.3)
+    raise MonitorError("the monitor did not appear or could not be switched")
+
+
+def main(arguments):
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--yes-write", action="store_true", required=True)
+    parser.add_argument("--minutes", type=int, default=15, help="how long to wait")
+    args = parser.parse_args(arguments)
+    image, _ = find_original(MODEL)
+    wait_and_rescue(image[HEADER : HEADER + HEADER_LENGTH], args.minutes)
+    print("Done. " + cli.POWER_CYCLE)
+    return 0
+
+
+if __name__ == "__main__":
+    cli.run(main)

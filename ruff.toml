@@ -1,0 +1,13 @@
+line-length = 100
+target-version = "py311"
+extend-exclude = ["usb-update/obsolete"]
+
+[lint]
+# errors, unused names, import order, likely bugs, simplifications
+select = ["E", "F", "I", "B", "UP", "SIM", "W"]
+# the %-format is used throughout, it suits hex numbers and tables
+ignore = ["UP031", "SIM105", "SIM108", "SIM117"]
+
+[lint.per-file-ignores]
+# modules of MicroPython
+"pico-flasher/pf.py" = ["I001"]

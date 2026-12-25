@@ -5,6 +5,7 @@
 !.gitignore
 !.githooks/pre-commit
 !LICENSE
+!ruff.toml
 !*.md
 !*.py
 !*.js

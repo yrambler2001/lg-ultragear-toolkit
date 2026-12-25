@@ -254,8 +254,8 @@ To read the program as code instead of bytes, use [`bin2src/`](bin2src/README.md
 | `unpack.js`, `pack.js` | take a flash dump apart and put it together again |
 | [`bin2src/`](bin2src/README.md) | turn a dump into assembly and C-like code |
 
-**Tests** never touch a monitor, but need the private dumps and packages: `test_lgflash.py`, `test_patch.py`, `test_dump.py`, `test_from_dump.py` and `test_ddc.py` in `usb-update/`.
-Run them after every change to the tools.
+**Tests** never touch a monitor: `python3 usb-update/run_tests.py`, about 30 seconds. Most of them need the private dumps of both monitors and are skipped without them.
+Code style: `uvx ruff check` and `uvx ruff format`, with the settings in `ruff.toml`.
 
 ## Private files
 
