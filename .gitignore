@@ -4,6 +4,7 @@
 !*/
 !.gitignore
 !.githooks/pre-commit
+!LICENSE
 !*.md
 !*.py
 !*.js

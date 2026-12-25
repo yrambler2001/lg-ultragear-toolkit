@@ -243,3 +243,7 @@ Run them after every change to the tools.
 
 Dumps (`fw/`), unpacked or decompiled firmware, packages and logs are not in git and must never be published: they contain serial numbers,
 probably HDCP keys, and LG's copyrighted code. After cloning, run `git config core.hooksPath .githooks`, which refuses commits with such files.
+
+## License
+
+[MIT](LICENSE), for the tools and notes in this repository. LG's firmware is not part of it and stays LG's.
