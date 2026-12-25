@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline test of ddc.py's light commands: runs the machine code of a built package. Never talks to a monitor.  python3 test_ddc.py [27GP950|27GP95R]"""
+"""Offline test of ddc.py's precise command: runs the machine code of a built package. Never talks to a monitor.  python3 test_ddc.py [27GP950|27GP95R]"""
 import functools, glob, os, sys
 import ddc, lgflash as L, make_package as K
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; sx = lambda v, b: v - (1 << b) if v >> (b - 1) & 1 else v; MASK = 0xffffffff
@@ -37,8 +37,8 @@ VER = {'27GP95R': '4.02', '27GP950': '4.07'}
 @functools.cache
 def firmware(model): return L.app(L.load(glob.glob(HERE + 'MODEL_%s_SV%s_*_FADE0.zip' % (model, VER[model]))[0])[1])
 class Mon:
-    """monitor with the --cmd firmware; every DDC message lets some 20 ms updates pass, every seventh message is lost"""
-    W, MSG, OUT = 0x6000000, 0x6100000, 0x6200000
+    """monitor with the patched firmware; every DDC message lets some 20 ms updates pass, every seventh message is lost"""
+    drop = 0; W, MSG, OUT = 0x6000000, 0x6100000, 0x6200000
     def __init__(s, model, bright, lose=True):
         s.model = model; s.x = K.X[model]; s.lab = K.cmd_code(s.x)[1]; s.c = Cpu(firmware(model), s.x); s.b, s.n, s.lose, s.q, s.out = bright, 0, lose, 0, b''
         s.shown = s.normal(); s.seen = [s.shown]
@@ -58,6 +58,8 @@ class Mon:
         for _ in range(4): s.update()
         s.n += 1; d = bytes(d); c = s.c
         if s.lose and s.n % 7 == 0: return
+        if d[2] == 3 and s.drop: s.sets += 1
+        if d[2] == 3 and s.drop and s.sets <= s.drop: return               # the first messages that set something are lost
         for k, y in enumerate(d): c.w(s.MSG + k, y, 1)
         if d[2] == 3: c.run(s.lab['set'], [s.MSG], {s.x['set']: lambda R: setattr(s, 'b', d[5]) if d[3] == 0x10 else None}); return
         def get(R):
@@ -89,6 +91,13 @@ def check(model):
                 s.seen = []; ddc.set_light(m, 0); s.b = 50; settle(20); assert all(light(p) == 0 for p in s.seen); s.b = bright        # again, and menu changes: stays dark
                 s.seen = [s.shown]; ddc.set_light(m, 1.9); settle(); assert abs(light(s.shown) / ref(190) - 1) < .05 and max(map(light, s.seen)) <= ref(190) * 1.07
                 ddc.set_light(m, 0); settle(); assert light(s.shown) == 0; ddc.set_light(m, None); settle(); assert s.shown == s.normal() and tuple(m.vcp(ddc.PAIR)) == (0, 0); n += 1
+    # "off" must work whatever message is lost, also after pair, where the light command reads "off" already
+    for start in ((20, 0), (68, 255), (24, 4), None):
+        for bright in (0, 9, 50):
+            for gone in range(1, 5):
+                s = Mon(model, bright, False); m = L.Monitor(s, ddc.time.sleep)
+                if start: ddc.set_pair(m, *start); s.settle()
+                s.drop, s.sets = gone, 0; ddc.set_light(m, None); s.settle(); assert s.shown == s.normal() and s.c.r(s.x['st'] + 2, 2) == 0, (start, bright, gone, s.shown)
     for bad in (-1, -.01, 100.01, 545, float('nan'), float('inf')):
         try: ddc.set_light(m, bad); raise AssertionError(bad)
         except L.Err: pass

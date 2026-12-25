@@ -9,8 +9,9 @@ firmware dumps and rescue. Not made or supported by LG. "UltraGear" is a tradema
 
 ## What you get
 
-- **Brightness 0 is completely dark** instead of fairly bright, with finer steps just above it.
-- **Light control from the Mac** over the normal video cable: like the brightness slider, but with decimals and a smooth fade. About 850 different values instead of 101.
+- **The backlight can be switched off completely.** Brightness 0 means *no light*. In the original firmware, 0 is still fairly bright.
+- **Fine steps just above 0,** where the original has none.
+- **Precise light control from the Mac** over the normal video cable: the brightness scale with decimals, such as 2.1 or 2.3, and a smooth fade.
 - **The original firmware stays** in the monitor's second memory bank, so you can go back.
 
 | | 27GP95R | 27GP950 |
@@ -30,46 +31,109 @@ Needs an Apple Silicon Mac, Python 3 and node. The packages must be in `usb-upda
 ```
 cd usb-update
 python3 patch.py status        # which monitor and firmware, changes nothing
-python3 patch.py --cmd         # install
+python3 patch.py               # install
 ```
 
 1. Connect one monitor by USB **and** video. Close BetterDisplay and LG OnScreen Control, keep the Mac on power.
 2. Run the command and type the model name to confirm. Do not touch the monitor or its cables until it is done.
 3. Unplug the monitor's **power cable** for 10 seconds (the power button is not enough). `patch.py status` must then say "patched".
 
-| Command | Brightness in the monitor's menu | Light control from the Mac |
-|---|---|---|
-| `patch.py --cmd` (**recommended**) | 0 is dark, fine steps near 0 | yes |
-| `patch.py --fine` | the same | no |
-| `patch.py` | 0 is dark, coarser steps near 0 | no |
+This installs the finer brightness and the additional DDC command that `ddc.py precise` needs. To leave that command out:
+`python3 patch.py --no-additional-precise-ddc-command`
 
-Light compared with the original minimum (calculated, not measured):
+### What the patch changes
 
-| Brightness | 0 | 1 | 2 | 3 | 5 | 10 | 16 | 32 and up |
-|---|---|---|---|---|---|---|---|---|
-| Original | 100% | 105% | 110% | 115% | 125% | 150% | 180% | 260% and up |
-| `--cmd`, `--fine` | 0 | 0.4% | 1.7% | 4% | 12% | 59% | as original | as original |
-| `patch.py` | 0 | 3% | 7% | 11% | 20% | 47% | 90% | as original |
+Two numbers inside the monitor make the light: **light = level x current**.
+
+- **Level** (20 to 109) is what LG changes with the brightness setting. Below 20 it has no more effect.
+- **Current** (0 to 255) is always full in the original firmware. The patch lowers it at the dark end, down to 0.
+
+| Brightness setting | Original: level x current | Patched: level x current | |
+|---|---|---|---|
+| **0** | 20 x 255 | 20 x **0** | **no light** |
+| **1** | 21 x 255 | 21 x **1** | the darkest light the LEDs can do |
+| 2 | 22 x 255 | 22 x **4** | |
+| 3 | 23 x 255 | 23 x **9** | |
+| 5 | 25 x 255 | 25 x **25** | |
+| 10 | 30 x 255 | 30 x **100** | |
+| **15** | 35 x 255 | 35 x **225** | last setting that differs |
+| **16** | 36 x 255 | 36 x 255 | from here on the same as the original |
+| 30 | 50 x 255 | 50 x 255 | |
+| 50 | 68 x 255 | 68 x 255 | |
+| **100** | 109 x 255 | 109 x 255 | brightest, the same as the original |
+
+The original at 0 (20 x 255 = 5100) is about as bright as the patched firmware at 12.5.
 
 **Go back:** `python3 patch.py restore`, then unplug the power for 10 seconds. The step it uses has worked on the 27GP95R; on the 27GP950 only in simulation.
 Do not let LG's OnScreen Control update the firmware: that could replace the patch.
 
-## Control the light from the Mac
+## Set the light from the Mac
 
 Over the video cable, no USB needed. Works with both monitors connected.
 
 ```
-python3 ddc.py                       # all monitors: version, brightness, own light value
-python3 ddc.py light 27GP950 10.5    # like the brightness slider, 0 (dark) to 100, but decimals work too
-python3 ddc.py light 27GP950 off     # back to the brightness of the monitor's menu
+cd usb-update
+python3 ddc.py                         # all monitors: version and present values
+
+python3 ddc.py precise 27GP950 2.1     # very dim
+python3 ddc.py precise 27GP950 2.3     # a little brighter
+python3 ddc.py precise 27GP950 30      # normal use
+python3 ddc.py precise 27GP950 0       # no light at all
+python3 ddc.py precise 27GP950 off     # back to the monitor's own brightness
+
+python3 ddc.py rough 27GP950 30        # the monitor's own brightness, whole numbers only
 ```
 
-- `light 10` gives the same light as brightness 10 in the normal picture modes. In between there are about 25 steps per slider step up to 16, then 7, and 2 to 4 above 30.
-- The monitor fades by itself, usually in about a second. A new value during a fade is fine.
-- `light 0` also makes the monitor's menu dark. `off`, any other light value or cutting the power brings the picture back.
-- While a light value is active, the menu's and BetterDisplay's brightness have no effect. It is forgotten when the monitor loses power.
-- From very low light the first steps up are visible, because the LED current can only be 1, 2, 3 and so on there. Everything between 0 and 1 is the darkest light.
-- `ddc.py pair MODEL LEVEL CURRENT` sets the two raw numbers directly, without a fade.
+### Rough and precise
+
+Both use the same scale from 0 to 100, and at whole numbers both give the same light (in the normal picture modes).
+
+| | `rough` = brightness | `precise` = light |
+|---|---|---|
+| What it is | the monitor's own setting, the slider in its menu. BetterDisplay changes the same one | an additional command of this patch that sets the light directly |
+| Values | whole numbers only: 0, 1, 2 ... 100. **No decimals** | 0 to 100 **with decimals**: 2.1, 2.3, 30.5 |
+| Fade | the monitor's own | smooth, usually about a second |
+| After a power cut | kept | forgotten, the monitor uses its own brightness again |
+| Without the patch | works | does not work |
+
+- **`precise` wins while it is active.** The slider and `rough` then have no visible effect until `precise MODEL off`.
+- How fine it is: about 25 to 40 steps between two whole numbers up to 16, then about 7, and 2 to 4 above 30.
+- From very low light the first steps up are visible. Everything between 0 and 1 is the darkest light the LEDs can do.
+
+What the monitor sets for some `precise` values, with the edge cases:
+
+| `precise` | Level x current | |
+|---|---|---|
+| **0** | 20 x 0 | no light |
+| **0.01 to 0.99** | 20 x 1 | all the same: the darkest light |
+| 1 | 21 x 1 | |
+| 2.1 | 24 x 4 | |
+| 2.3 | 24 x 5 | |
+| 10 | 20 x 150 | the same light as `rough 10` (30 x 100) |
+| 10.5 | 20 x 168 | |
+| **12.5** | 20 x 253 | up to here mainly the current changes, above it the level |
+| 16 | 36 x 255 | |
+| 30.5 | 51 x 253 | |
+| **100** | 109 x 255 | brightest |
+| below 0, above 100 | | refused, nothing changes |
+| **off** | | back to the monitor's own brightness |
+
+Below 5 the pair can differ a little depending on where the fade started; the light is the same within 2%.
+
+### Turn the light off
+
+**0 is no light at all**, not just dim. All three ways work:
+
+- brightness 0 in the monitor's menu
+- `python3 ddc.py rough 27GP950 0`
+- `python3 ddc.py precise 27GP950 0`
+
+The monitor keeps running and the Mac still sees it, but the screen is black, and so is **the monitor's own menu**. To get the light back, set a higher value
+the same way. After `precise 0`, use `precise 27GP950 off` or any other value; cutting the monitor's power also ends it.
+
+`off` does **not** mean light off. It switches the precise control off and returns to the monitor's own brightness.
+
+`ddc.py pair MODEL LEVEL CURRENT` sets the two raw numbers behind the light directly, without a fade, for experiments.
 
 For your own programs: DDC/CI command `E1` = brightness x 100 (1050 = 10.5; 0 = dark, 10000 = maximum, 65535 = off), `E0` = level x 256 + LED current. A Get of `E1` with the maximum 10000 means the patch is there.
 
@@ -91,8 +155,8 @@ Tested on a simulated monitor with faults, **not yet on a real one**.
 ## How the patch works
 
 Light = backlight level x LED current. The original always uses full current (255) and lowers only the level, and below about 17-19 the level has no
-effect. `ddc.py light` does the same from 100% up; below that the level stays at its minimum (20 to 40) and only the current goes down. The patch also lowers the current: brightness x brightness with `--cmd` and `--fine`, 8 x brightness otherwise, at most 255.
-That part is 26 bytes of code. `--cmd` adds about 1.5 KB for the two DDC commands and the fade, in place of an unused menu page.
+effect. `ddc.py precise` does the same as long as the original could reach that light; for less light the level stays at its minimum (20 to 40) and only the current goes down. The patch also lowers the current: brightness x brightness, at most 255, so 0 at brightness 0. That part is 26 bytes of code.
+About 1.5 KB more is for the additional DDC commands and the fade, in place of an unused menu page.
 
 The new firmware goes into the spare bank B. Every block is read back and compared, and only then is bank B selected.
 More in [`usb-update/README.md`](usb-update/README.md) and [`NOTES.md`](NOTES.md).

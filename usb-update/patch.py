@@ -2,14 +2,11 @@
 """Lower the minimum brightness of an LG 27GP950 or 27GP95R over its USB cable.
 
   python3 patch.py status             which monitor and firmware is connected (changes nothing)
-  python3 patch.py                    patch it: brightness 0 = LED current 0 (probably no light at all)
-  python3 patch.py --fine             patch it: 0 = no light and much finer steps just above 0
-  python3 patch.py --cmd              like --fine, and adds a command for very fine control from the Mac: ddc.py light
+  python3 patch.py                    patch it: brightness 0 = no light, fine steps just above 0, and the precise light command for ddc.py
   python3 patch.py restore            go back to the original firmware
   python3 patch.py build 27GP950      only build the package, no monitor needed
 
-Default: LED current = 8 x brightness, at most 255 (255 = original).
---fine:  LED current = brightness x brightness instead.
+--no-additional-precise-ddc-command   patch only the brightness, without the extra DDC command (then "ddc.py precise" does not work)
 Every change to a monitor is explained first and must be confirmed by typing the model name.
 """
 import argparse, glob, os, subprocess, sys
@@ -17,13 +14,13 @@ import lgflash as L
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
 STOCK = {'27GP95R': (4, 2), '27GP950': (4, 7)}
 APPS = 'BetterDisplay|OnScreen Control|MonitorControl'
-# mode: DIM, FINE or FADE
-def package(model, mode='DIM'):
+# mode: FADE = with the precise light command, FINE = without
+def package(model, mode='FADE'):
     """finds or builds the package; load() checks it, including what the boot loader will read"""
     pat = HERE + 'MODEL_%s_SV%d.%02d_*_MIN20_%s0.zip' % (model, *STOCK[model], mode); f = glob.glob(pat)
     if not f:
         print('building the package for the %s ...' % model, flush=True)
-        r = subprocess.run([sys.executable, HERE + 'make_package.py', model, '--level', '20', '--dim', '0'] + {'DIM': [], 'FINE': ['--fine'], 'FADE': ['--fine', '--cmd']}[mode], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, HERE + 'make_package.py', model, '--level', '20', '--dim', '0'] + ['--fine'] + ['--no-additional-precise-ddc-command'] * (mode == 'FINE'), capture_output=True, text=True)
         f = glob.glob(pat)
         if r.returncode or not f: raise L.Err('building failed: ' + (r.stdout + r.stderr)[-500:])
     m, img, res = L.load(f[0]); assert m == model; return f[0], img, res
@@ -33,7 +30,7 @@ def apps_closed():
     r = subprocess.run(['pgrep', '-lx', APPS], capture_output=True, text=True).stdout.strip()
     if r: raise L.Err('close this first, it can disturb the update: ' + r)
 END = 'Now unplug the POWER CABLE of the monitor for 10 seconds (the power button is not enough).'
-def patch(m, i, ask=input, log=print, mode='DIM'):
+def patch(m, i, ask=input, log=print, mode='FADE'):
     model = i['model']; f, img, res = package(model, mode)
     again = i['spare_bank'] == 1; tag = L.gate(i, model, res, 1 if again else 2)
     log('\nMonitor: %s, running %d.%02d\nPackage: %s' % (model, *i['version'], os.path.basename(f)))
@@ -53,14 +50,14 @@ def restore(m, i, ask=input, log=print):
     log('\nDone. ' + END)
 def main(a):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('what', nargs='?', default='patch', choices=['patch', 'status', 'restore', 'build']); p.add_argument('model', nargs='?', choices=list(STOCK)); p.add_argument('--fine', action='store_true'); p.add_argument('--cmd', action='store_true'); a = p.parse_args(a); mode = 'FADE' if a.cmd else 'FINE' if a.fine else 'DIM'
+    p.add_argument('what', nargs='?', default='patch', choices=['patch', 'status', 'restore', 'build']); p.add_argument('model', nargs='?', choices=list(STOCK)); p.add_argument('--no-additional-precise-ddc-command', action='store_true', dest='plain'); a = p.parse_args(a); mode = 'FINE' if a.plain else 'FADE'
     if a.what == 'build':
         if not a.model: raise L.Err('say which model: 27GP950 or 27GP95R')
         print(package(a.model, mode)[0]); return 0
     if a.what != 'status': apps_closed()
     m = L.Monitor(L.Hid()); i = m.info(); L.show(i)
     if not i['model']: raise L.Err('this firmware version is not supported')
-    print('firmware: ' + ('patched' if i['spare_bank'] == 1 else 'original') + (', with light control' if L.has_light(m) else '') + ', selected bank: ' + ('B' if i['spare_bank'] == 1 else 'A'))
+    print('firmware: ' + ('patched' if i['spare_bank'] == 1 else 'original') + (', with the precise light command' if L.has_light(m) else '') + ', selected bank: ' + ('B' if i['spare_bank'] == 1 else 'A'))
     if a.what == 'status': return 0
     keep = subprocess.Popen(['caffeinate', '-dims', '-w', str(os.getpid())])
     try: (restore(m, i) if a.what == 'restore' else patch(m, i, mode=mode)); return 0

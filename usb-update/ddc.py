@@ -2,11 +2,11 @@
 """Talk to the LG monitors with normal DDC/CI over the video cable (Apple Silicon Mac). No USB cable needed.
 
   python3 ddc.py                       show model, firmware version, banks and brightness of every monitor
-  python3 ddc.py brightness 27GP95R 0  set brightness (0-100) on that model
-  python3 ddc.py light 27GP95R 10.5    like brightness, but with decimals and a smooth fade: 0 (dark) to 100. "off" = back to the monitor's own brightness
+  python3 ddc.py rough 27GP95R 10      the monitor's own brightness, like the slider in its menu: whole numbers 0 to 100, no decimals
+  python3 ddc.py precise 27GP95R 2.1   the same scale with decimals and a smooth fade: 0 (no light) to 100. "off" = back to the monitor's own brightness
   python3 ddc.py pair 27GP95R 20 7     the two raw numbers: backlight level (20-255) and LED current (0-255, 0 = dark).
                                        At once, can flash for 20 ms
-light and pair need the FADE firmware (patch.py --cmd). While active, the monitor's own brightness has no effect.
+precise and pair need the patched firmware (patch.py). While active, rough and the monitor's menu have no effect.
 The setting is forgotten when the monitor loses power.
 """
 import ctypes as C, sys, time
@@ -39,7 +39,7 @@ def send(m, code, v, wait=.2):
     for x in q: c ^= x
     m.b.write(0x37, q + bytes([c])); time.sleep(wait)
 def set_brightness(m, v):
-    if not 0 <= v <= 100: raise L.Err('brightness is 0-100')
+    if not 0 <= v <= 100: raise L.Err('rough is 0 to 100')
     send(m, 0x10, v)
 def put(m, code, v):
     """send, read back, repeat if the message got lost"""
@@ -47,6 +47,16 @@ def put(m, code, v):
         send(m, code, v, .05); r = quick(m, code)
         if r[0] << 8 | r[1] == v: return
     raise L.Err('the monitor reports %d instead of %d' % (r[0] << 8 | r[1], v))
+def release(m, code):
+    """back to the monitor's own brightness. The answer to LIGHT can already be "off" before (after pair, or after dark on the earlier versions),
+    so a lost message shows only in the light itself: it must start to change"""
+    was = tuple(quick(m, PAIR))
+    for t in range(6):
+        send(m, LIGHT, code, .05)
+        if was == (0, 0): put(m, LIGHT, code); return
+        for k in range(3):
+            if tuple(quick(m, PAIR)) != was: return
+    raise L.Err('the monitor does not go back to its own brightness; cutting its power does')
 def set_pair(m, l, n):
     """level and LED current at once, without a fade; (0, 0) = normal brightness"""
     if (l, n) != (0, 0) and not (20 <= l <= 255 and 0 <= n <= 255 and l * n <= TOP): raise L.Err('level 20-255, current 0-255, level x current at most %d' % TOP)
@@ -71,7 +81,7 @@ def slider(b):
 def value(p):
     """slider position with decimals -> value for the light command: exactly the slider's light at whole numbers, in between level and current in between"""
     if p == 0: return 1                                                      # dark
-    if not 0 < p <= 100: raise L.Err('light is 0 to 100, decimals allowed')
+    if not 0 < p <= 100: raise L.Err('precise is 0 to 100, decimals allowed')
     b = min(99, int(p)); (l0, _), (l1, _) = slider(b), slider(b + 1)
     return min(TOP, max(20, round((l0 + (l1 - l0) * (p - b)) * min(255, p * p))))
 def position(v):
@@ -81,7 +91,8 @@ def position(v):
     for _ in range(40): mid = (lo + hi) / 2; lo, hi = (mid, hi) if value(mid) < v else (lo, mid)
     return hi
 def set_light_old(m, p):
-    v = 0 if p is None else value(p)
+    if p is None: return release(m, 0)
+    v = value(p)
     if v == 1: return set_dark(m)
     put(m, LIGHT, v); return v
 # ---
@@ -90,8 +101,9 @@ def light_kind(m, version):
     quick(m, LIGHT); return 'new' if m.top == 10000 else 'old' if tuple(version) in OLD else None
 def set_light(m, p):
     """the monitor fades to slider position p (0 to 100, decimals allowed) by itself; None = back to its own brightness"""
-    if p is not None and not 0 <= p <= 100: raise L.Err('light is 0 to 100, decimals allowed')
-    put(m, LIGHT, OFF if p is None else round(p * 100))
+    if p is not None and not 0 <= p <= 100: raise L.Err('precise is 0 to 100, decimals allowed')
+    if p is None: release(m, OFF)
+    else: put(m, LIGHT, round(p * 100))
 def quick(m, code):
     """read with short waits; the normal waits only if that fails"""
     old, m.sleep = m.sleep, lambda t: time.sleep(t / 4)
@@ -111,24 +123,27 @@ def main(a):
             k = light_kind(m, i['version'])
             if k:
                 p, t = m.vcp(PAIR), m.vcp(LIGHT); t = t[0] << 8 | t[1]; t = position(t) if k == 'old' and t else None if t in (0, OFF) and k == 'old' or t == OFF else t / 100
-                print('  own control: ' + ('level %d, LED current %d' % p + ('' if t is None else ', light %.2f' % t) if p[0] else 'off'))
+                print('  precise control: ' + ('level %d, LED current %d' % p + ('' if t is None else ', precise %.2f' % t) if p[0] else 'off'))
         elif i['model'] != a[1]: continue
-        elif a[0] == 'brightness': set_brightness(m, int(a[2])); print(a[1], 'brightness', m.vcp(0x10)[1])
+        elif a[0] == 'rough': set_brightness(m, int(a[2])); print(a[1], 'brightness', m.vcp(0x10)[1])
         else:
             k = light_kind(m, i['version'])
-            if not k: raise L.Err('the %s does not run the firmware with light control (patch.py --cmd)' % a[1])
+            if not k: raise L.Err('the %s does not run the firmware with the precise light command (patch.py)' % a[1])
             light = set_light if k == 'new' else set_light_old
             if a[0] == 'pair': set_pair(m, int(a[2]), int(a[3])); print(a[1], 'level %s, current %s' % (a[2], a[3]))
-            elif a[2] == 'off': light(m, None); print(a[1], 'normal brightness')
-            else: light(m, float(a[2])); print(a[1], 'light %s' % a[2] if float(a[2]) else 'dark. Light again: ddc.py light %s off' % a[1])
+            elif a[2] == 'off': light(m, None); print(a[1], 'back to its own brightness')
+            else: light(m, float(a[2])); print(a[1], 'precise %s' % a[2] if float(a[2]) else 'no light. Light again: ddc.py precise %s off' % a[1])
         n += 1
     if not n: raise L.Err('no matching monitor')
 if __name__ == '__main__':
     a = sys.argv[1:]
     try:
-        if a and not (a[0] in ('brightness', 'light', 'pair') and len(a) == (4 if a[0] == 'pair' else 3)): raise ValueError
-        if a and a[2] != 'off': [float(x) if a[0] == 'light' else int(x) for x in a[2:]]
-        if a and a[0] == 'brightness': int(a[2])
-    except ValueError: print(__doc__); sys.exit(2)
+        if a and not (a[0] in ('rough', 'precise', 'pair') and len(a) == (4 if a[0] == 'pair' else 3)): raise ValueError
+        if a and a[2] != 'off': [float(x) if a[0] == 'precise' else int(x) for x in a[2:]]
+        if a and a[0] == 'rough': int(a[2])
+    except ValueError:
+        if a[0] == 'rough' and len(a) == 3: print('STOPPED: rough takes only whole numbers. With decimals: ddc.py precise %s %s' % (a[1], a[2]) if a[2] != 'off' else 'STOPPED: "off" belongs to precise')
+        else: print(__doc__)
+        sys.exit(2)
     try: main(a)
     except L.Err as e: print('STOPPED:', e); sys.exit(1)

@@ -5,9 +5,9 @@ How to install the patch, control the light and make a dump is in the [main READ
 ## State (2026-12-24)
 - **27GP95R:** `..SV4.02..MIN20_FADE0` in bank B, original 4.02 in bank A. Written through the RP2040 (`../pico-flasher`), because an earlier build had
   stopped the monitor from starting. Fades checked by the owner and over the video cable.
-- **27GP950:** `..SV4.08..MIN20_FADE0` (first fade version) in bank B, original 4.07 in bank A. Written over USB with the code of `patch.py --cmd` (48 seconds per block). Fades
+- **27GP950:** `..SV4.08..MIN20_FADE0` (first fade version) in bank B, original 4.07 in bank A. Written over USB with the code of `patch.py` (48 seconds per block). Fades
   checked over the video cable.
-- Not used on a real monitor yet: `patch.py restore` (its `switch-old` step worked on the 27GP95R), `dump_usb.py`, `ddc.py brightness`.
+- Not used on a real monitor yet: `patch.py restore` (its `switch-old` step worked on the 27GP95R), `dump_usb.py`.
 
 ## What went wrong on the way
 | Build | Result | Reason |
@@ -23,7 +23,7 @@ How to install the patch, control the light and make a dump is in the [main READ
 | File | Use |
 |---|---|
 | `lgflash.py` | `info`, `read`, `plan`, `write`, `rewrite`, `switch-old` over USB. `patch.py` uses it |
-| `make_package.py` | makes the packages, offline, needs node: `make_package.py 27GP95R --level 20 --dim 0 --fine --cmd` |
+| `make_package.py` | makes the packages, offline, needs node: `make_package.py 27GP95R --level 20 --dim 0 --fine` |
 | `read_test.py` | quick read-only flash test against the dump |
 | `rescue.py` | waits for a monitor that no longer starts to show up on USB and selects bank A. Did not help when it was needed: the monitor never appeared |
 | `test_lgflash.py`, `test_patch.py`, `test_dump.py`, `test_ddc.py` | tests on a simulated monitor, never open USB. `test_ddc.py` runs the machine code of the built package |
@@ -31,10 +31,9 @@ How to install the patch, control the light and make a dump is in the [main READ
 ## Packages
 | File | Monitor | Contents |
 |---|---|---|
-| `..27GP95R_SV4.02..MIN20_DIM0` | 27GP95R | default |
-| `..27GP95R_SV4.02..MIN20_FADE0` | 27GP95R | `--cmd`. **Installed** |
-| `..27GP950_SV4.07..MIN20_FADE0` | 27GP950 | `--cmd`. Not installed yet; the monitor has the first version, 4.08 |
-| `..27GP950_SV4.07..MIN20_DIM0` | 27GP950 | default |
+| `..27GP95R_SV4.02..MIN20_FADE0` | 27GP95R | what `patch.py` installs. **Installed** |
+| `..27GP950_SV4.07..MIN20_FADE0` | 27GP950 | what `patch.py` installs. Not installed yet; the monitor has the first version, 4.08 |
+| `..MIN20_FINE0` | both | with `--no-additional-precise-ddc-command`. Not tested in this form |
 | `..27GP95R_SV4.01..STOCK402` | 27GP95R | original 4.02 from the dump. The patcher needs it |
 | `..27GP950_SV4.06..STOCK407` | 27GP950 | LG's original 4.07. The patcher needs it |
 | `obsolete/` | both | earlier tests. Do not install |
@@ -68,7 +67,7 @@ Boot byte at `010000`: low digit = program bank (0 = A, 1 = B), high digit = res
 - **The monitor does not fall back to bank A by itself if bank B does not start** (happened on 2026-12-24).
 - The boot loader was not seen to switch banks by itself. If a new program starts but misbehaves, try `switch-old`; else
   use the programmer and the dump in `../fw`.
-- `info` reads the boot byte, so it shows which bank is *selected*. `patch.py status` also asks for the light command, which proves that the `--cmd` patch runs.
+- `info` reads the boot byte, so it shows which bank is *selected*. `patch.py status` also asks for the light command, which proves that the patch runs.
 - Highest and lowest level must differ: the firmware divides by the difference. The tools enforce rising values.
 
 ## Protocol (from LG OnScreen Control 7.39 for Mac; flash part confirmed on the 27GP95R)

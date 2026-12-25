@@ -273,8 +273,8 @@ entry: panel type 5, LM270WR8-SSA1. The configuration word `0287` >> 7 = 5 selec
   table byte `4a` (191) in one dimming case.
 - `make_package.py --dim K` replaces 26 bytes there (`2da63e` / `2da5f8`): current = K + 8 x brightness, at most 255.
 - With local dimming active the firmware itself can use 0 as the lowest level.
-- `--fine` uses current = brightness x brightness instead (255 from brightness 16). Starts and runs on the 27GP95R.
-- **Own DDC/CI commands (`--cmd`), on both monitors since 2026-12-24 (27GP95R: current version; 27GP950: still the first one, 4.08).** Command `52` is unchanged.
+- `make_package.py --fine` uses current = brightness x brightness instead (255 from brightness 16). Starts and runs on the 27GP95R.
+- **Own DDC/CI commands (added by default), on both monitors since 2026-12-24 (27GP95R: current version; 27GP950: still the first one, 4.08).** Command `52` is unchanged.
   - **`E1` = brightness with decimals, the monitor fades by itself.** 0 = dark, 1 to 10000 = 0.01 to 100.00, 65535 = fade back to normal brightness; anything else is
     ignored. At whole numbers exactly the slider's light, in between level and current in between (`light` and `level` in `cmd_code`). Get returns the wanted value
     (65535 when off) with the maximum 10000; other firmware answers "unknown" with 65535, so this tells whether the patch runs.

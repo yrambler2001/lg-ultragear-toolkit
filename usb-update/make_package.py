@@ -7,7 +7,8 @@
                                                                 LED current = 8 x brightness, at most 255: no light at brightness 0,
                                                                 full brightness from about 32% up
                                                                 add --fine: LED current = brightness x brightness, finer steps near 0
-                                                                add --fine --cmd (needs --dim 0): also adds DDC commands E0 and E1, see ddc.py light
+                                                                --dim 0 --fine: also adds DDC commands E0 and E1, see ddc.py precise;
+                                                                leave them out with --no-additional-precise-ddc-command
                                                                 without --version the monitor keeps reporting the original version
   python3 make_package.py 27GP95R --level 5 --current 64        test: also lower the driver's second value (likely LED
                                                                 current, stock 255) at every brightness
@@ -38,7 +39,7 @@ def dim_code(pc, get, k, fine=False):
         bytes.fromhex('200015'),                                                 # bf     +5 (skip the next instruction)
         bytes.fromhex('995f'),                                                   # movi   r10,-1
         bytes.fromhex('f94b021c')])                                              # sb     0x21c,r11,r10      as before
-# --- the custom DDC command E0 (--cmd): level and LED current in one 16-bit number, level x 256 + current. 0 = normal brightness.
+# --- the custom DDC command E0 (--dim 0 --fine): level and LED current in one 16-bit number, level x 256 + current. 0 = normal brightness.
 # work = "send to the LED driver" function that runs on every backlight update, room = a menu page that nothing in the firmware uses,
 # var = two bytes of RAM that nothing else uses, cleared at every start; st = 14 more
 # --- E1: brightness with decimals, 0 (dark) to 10000 (100.00), same light as the slider at whole numbers; the monitor fades there by itself.
@@ -248,9 +249,9 @@ def patch(app, model, a):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument('model', choices=M)
     g = p.add_mutually_exclusive_group(required=True); g.add_argument('--level', type=int); g.add_argument('--curve', type=lambda s: tuple(map(int, s.split(',')))); g.add_argument('--flat', action='store_true'); q = p.add_mutually_exclusive_group()
-    p.add_argument('--all-curves', action='store_true'); p.add_argument('--version'); q.add_argument('--current', type=int); q.add_argument('--dim', type=int); p.add_argument('--fine', action='store_true'); p.add_argument('--cmd', action='store_true'); p.add_argument('--out'); a = p.parse_args(); m = M[a.model]
+    p.add_argument('--all-curves', action='store_true'); p.add_argument('--version'); q.add_argument('--current', type=int); q.add_argument('--dim', type=int); p.add_argument('--fine', action='store_true'); p.add_argument('--no-additional-precise-ddc-command', action='store_true', dest='plain'); p.add_argument('--out'); a = p.parse_args(); m = M[a.model]
     if a.fine and a.dim is None: raise L.Err('--fine needs --dim')
-    if a.cmd and not (a.fine and a.dim == 0): raise L.Err('--cmd needs --dim 0 --fine')
+    a.cmd = a.fine and a.dim == 0 and not a.plain                                   # with our DDC commands
     stock = glob.glob(HERE + '/MODEL_%s_*STOCK*.zip' % a.model)
     if len(stock) != 1: raise L.Err('need exactly one stock package for the ' + a.model)
     tag = 'FLATTEST' if a.flat else 'MIN%d' % (a.level if a.level is not None else a.curve[0]) + ('' if a.current is None else '_CUR%d' % a.current) + ('' if a.dim is None else '_%s%d' % ('FADE' if a.cmd else 'FINE' if a.fine else 'DIM', a.dim)); v = a.version or '4.%02d' % m['minor']

@@ -14,5 +14,5 @@ for k, dump, v0, model, b0, b1 in (('95', '27gp95r 1.bin', (4, 2), '27GP95R', 0,
     assert s.f[T.A:T.B] == img[0x10000:0x1b0000] and s.f[0x10000] == b1 and same()
     def cycle(ver): global s, m; s = T.Sim(s.f, ver); m = L.Monitor(s, lambda t: None)      # power cable off and on
     cycle(v0)
-    P.patch(m, m.info(), say, q, mode='FADE'); assert s.f[T.A:T.B] == P.package(model, 'FADE')[1][0x10000:0x1b0000] and s.f[0x10000] == b1 and same()
+    P.patch(m, m.info(), say, q, mode='FINE'); assert s.f[T.A:T.B] == P.package(model, 'FINE')[1][0x10000:0x1b0000] and s.f[0x10000] == b1 and same()
     cycle(v0); P.restore(m, m.info(), say, q); assert s.f[0x10000] == b0 and same(); print('PASS', model, 'refused without the model name, patched, patched again with other settings, restored; bank A never changed')
