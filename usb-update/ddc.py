@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """Talk to the LG monitors with normal DDC/CI over the video cable (Apple Silicon Mac). No USB cable needed.
 
-  python3 ddc.py                       show model, firmware version, banks and brightness of every monitor
-  python3 ddc.py rough 27GP95R 10      the monitor's own brightness, like the slider in its menu: whole numbers 0 to 100, no decimals
-  python3 ddc.py precise 27GP95R 2.1   the same scale with decimals and a smooth fade: 0 (no light) to 100. "off" = back to the monitor's own brightness
-  python3 ddc.py pair 27GP95R 20 7     the two raw numbers: backlight level (20-255) and LED current (0-255, 0 = dark).
-                                       At once, can flash for 20 ms
+  python3 ddc.py                    list the monitors with their numbers, firmware and present values
+  python3 ddc.py rough 1 10         monitor 1: its own brightness, like the slider in its menu: whole numbers 0 to 100, no decimals
+  python3 ddc.py precise 1 2.1      monitor 1: the same scale with decimals and a smooth fade: 0 (no light) to 100. "off" = back to its own brightness
+  python3 ddc.py pair 1 20 7        monitor 1: the two raw numbers, backlight level (20-255) and LED current (0-255, 0 = no light).
+                                    At once, can flash for 20 ms
+A monitor keeps its number while it is connected. After reconnecting it or restarting the Mac, look at the list again.
 precise and pair need the patched firmware (patch.py). While active, rough and the monitor's menu have no effect.
 The setting is forgotten when the monitor loses power.
 """
-import ctypes as C, sys, time
+import ctypes as C, re, sys, time
 import lgflash as L
 PAIR, LIGHT, TOP = 0xE0, 0xE1, 109 * 255      # our own DDC commands. The firmware ignores more than TOP (original SDR maximum)
 io = C.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit'); cf = C.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); V, U = C.c_void_p, C.c_uint32
 for f, r, *a in ((io.IOServiceMatching, V, C.c_char_p), (io.IOServiceGetMatchingServices, C.c_int, U, V, C.POINTER(U)), (io.IOIteratorNext, U, U), (io.IORegistryEntryCreateCFProperty, V, U, V, V, U),
                  (io.IOAVServiceCreateWithService, V, V, U), (io.IOAVServiceReadI2C, C.c_int, V, U, U, V, U), (io.IOAVServiceWriteI2C, C.c_int, V, U, U, V, U),
-                 (cf.CFStringCreateWithCString, V, V, C.c_char_p, U), (cf.CFStringGetCString, C.c_bool, V, C.c_char_p, C.c_long, U)): f.restype, f.argtypes = r, a
+                 (io.IORegistryEntryGetPath, C.c_int, U, C.c_char_p, C.c_char_p), (cf.CFStringCreateWithCString, V, V, C.c_char_p, U), (cf.CFStringGetCString, C.c_bool, V, C.c_char_p, C.c_long, U)): f.restype, f.argtypes = r, a
 class AV:
     """same write/read interface as the USB bridge in lgflash.py"""
     def __init__(s, svc): s.svc = svc
@@ -27,12 +28,23 @@ class AV:
         if io.IOAVServiceReadI2C(s.a, 0x37, 0x51, b, n): raise L.Err('DDC read failed')
         return b.raw
 def monitors():
-    it = U(); io.IOServiceGetMatchingServices(0, io.IOServiceMatching(b'DCPAVServiceProxy'), C.byref(it)); k = cf.CFStringCreateWithCString(None, b'Location', 0x08000100)
+    """[(number, monitor)], number = display output of the Mac + 1 (dispext0 is 1), the same as long as the monitor is connected"""
+    it = U(); io.IOServiceGetMatchingServices(0, io.IOServiceMatching(b'DCPAVServiceProxy'), C.byref(it)); k = cf.CFStringCreateWithCString(None, b'Location', 0x08000100); found = []
     while True:
         s = io.IOIteratorNext(it)
-        if not s: return
+        if not s: break
         p = io.IORegistryEntryCreateCFProperty(s, k, None, 0); b = C.create_string_buffer(64)
-        if p and cf.CFStringGetCString(p, b, 64, 0x08000100) and b.value == b'External': yield L.Monitor(AV(s))
+        if p and cf.CFStringGetCString(p, b, 64, 0x08000100) and b.value == b'External':
+            t = C.create_string_buffer(4096); io.IORegistryEntryGetPath(s, b'IOService', t); found.append((t.value.decode(), L.Monitor(AV(s))))
+    return number(found)
+def number(found):
+    out, rest = {}, []
+    for path, m in sorted(found, key=lambda x: x[0]):
+        n = re.search(r'dispext(\d+)', path); n = int(n[1]) + 1 if n else 0
+        if n and n not in out: out[n] = m
+        else: rest.append(m)
+    for m in rest: out[max(out, default=0) + 1] = m                          # an output without a number, not seen so far
+    return sorted(out.items(), key=lambda x: x[0])
 OLD = {(4, 14), (4, 11), (4, 15), (4, 8)}; NO_DARK = {(4, 15), (4, 8)}; OFF = 65535       # OLD: our earlier versions, where E1 = level x current
 def send(m, code, v, wait=.2):
     q = bytes([0x51, 0x84, 3, code, v >> 8, v & 255]); c = 0x6e
@@ -111,34 +123,37 @@ def quick(m, code):
     except L.Err: pass
     finally: m.sleep = old
     return m.vcp(code)
+def listing(found):
+    for n, m in found:
+        try: i = m.info()
+        except L.Err: print('%d: no usable answer (not one of these LG monitors?)' % n); continue
+        if not i['model']: print('%d: unknown monitor or firmware' % n); continue
+        print('%d: %s, firmware %d.%02d, bank %s' % (n, i['model'], *i['version'], 'AB'[i['spare_bank'] == 1])); print('   rough    %d' % m.vcp(0x10)[1]); k = light_kind(m, i['version'])
+        if not k: print('   precise  not possible, not patched'); continue
+        p, t = m.vcp(PAIR), m.vcp(LIGHT); t = t[0] << 8 | t[1]; t = position(t) if k == 'old' and t else None if t in (0, OFF) and k == 'old' or t == OFF else t / 100
+        print('   precise  ' + (('' if t is None else '%.2f, ' % t) + 'level %d, current %d' % p if p[0] else 'off'))
 def main(a):
-    n = 0
-    for m in monitors():
-        try:
-            if a: v = quick(m, 0xC9); i = dict(version=v, model=(L.MODELS.get(v) or [None])[0])      # only what is needed
-            else: i = m.info()
-        except L.Err as e: print('external monitor without a usable answer:', e); continue
-        if not a:
-            L.show(i); print('  brightness', m.vcp(0x10)[1])
-            k = light_kind(m, i['version'])
-            if k:
-                p, t = m.vcp(PAIR), m.vcp(LIGHT); t = t[0] << 8 | t[1]; t = position(t) if k == 'old' and t else None if t in (0, OFF) and k == 'old' or t == OFF else t / 100
-                print('  precise control: ' + ('level %d, LED current %d' % p + ('' if t is None else ', precise %.2f' % t) if p[0] else 'off'))
-        elif i['model'] != a[1]: continue
-        elif a[0] == 'rough': set_brightness(m, int(a[2])); print(a[1], 'brightness', m.vcp(0x10)[1])
-        else:
-            k = light_kind(m, i['version'])
-            if not k: raise L.Err('the %s does not run the firmware with the precise light command (patch.py)' % a[1])
-            light = set_light if k == 'new' else set_light_old
-            if a[0] == 'pair': set_pair(m, int(a[2]), int(a[3])); print(a[1], 'level %s, current %s' % (a[2], a[3]))
-            elif a[2] == 'off': light(m, None); print(a[1], 'back to its own brightness')
-            else: light(m, float(a[2])); print(a[1], 'precise %s' % a[2] if float(a[2]) else 'no light. Light again: ddc.py precise %s off' % a[1])
-        n += 1
-    if not n: raise L.Err('no matching monitor')
+    found = monitors()
+    if not found: raise L.Err('no external monitor found')
+    if not a: listing(found); return
+    m = dict(found).get(int(a[1]))
+    if not m: raise L.Err('there is no monitor %s, connected: %s. "ddc.py" lists them' % (a[1], ', '.join(str(n) for n, _ in found)))
+    try: v = quick(m, 0xC9)
+    except L.Err: raise L.Err('monitor %s gives no usable answer' % a[1])
+    model = (L.MODELS.get(v) or [None])[0]; name = 'monitor %s (%s):' % (a[1], model)
+    if not model: raise L.Err('monitor %s is not one of the supported LG monitors' % a[1])
+    if a[0] == 'rough': set_brightness(m, int(a[2])); print(name, 'rough', m.vcp(0x10)[1]); return
+    k = light_kind(m, v)
+    if not k: raise L.Err('%s does not run the firmware with the precise light command (patch.py)' % name[:-1])
+    light = set_light if k == 'new' else set_light_old
+    if a[0] == 'pair': set_pair(m, int(a[2]), int(a[3])); print(name, 'level %s, current %s' % (a[2], a[3]))
+    elif a[2] == 'off': light(m, None); print(name, 'back to its own brightness')
+    else: light(m, float(a[2])); print(name, 'precise %s' % a[2] if float(a[2]) else 'no light. Light again: ddc.py precise %s off' % a[1])
 if __name__ == '__main__':
     a = sys.argv[1:]
     try:
         if a and not (a[0] in ('rough', 'precise', 'pair') and len(a) == (4 if a[0] == 'pair' else 3)): raise ValueError
+        if a and not a[1].isdigit(): print('STOPPED: give the number of the monitor instead of "%s". "ddc.py" lists them' % a[1]); sys.exit(2)
         if a and a[2] != 'off': [float(x) if a[0] == 'precise' else int(x) for x in a[2:]]
         if a and a[0] == 'rough': int(a[2])
     except ValueError:

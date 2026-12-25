@@ -69,26 +69,40 @@ Do not let LG's OnScreen Control update the firmware: that could replace the pat
 
 ## Set the light from the Mac
 
-Over the video cable, no USB needed. Works with both monitors connected.
+Over the video cable, no USB needed. Several monitors can be connected, also of the same model: the `1` below is the monitor's **number**.
 
 ```
 cd usb-update
-python3 ddc.py                         # all monitors: version and present values
+python3 ddc.py                   # list the monitors: number, firmware, present values
 
-python3 ddc.py precise 27GP950 2.1     # very dim
-python3 ddc.py precise 27GP950 2.3     # a little brighter
-python3 ddc.py precise 27GP950 30      # normal use
-python3 ddc.py precise 27GP950 0       # no light at all
-python3 ddc.py precise 27GP950 off     # back to the monitor's own brightness
+python3 ddc.py precise 1 2.1     # very dim
+python3 ddc.py precise 1 2.3     # a little brighter
+python3 ddc.py precise 1 30      # normal use
+python3 ddc.py precise 1 0       # no light at all
+python3 ddc.py precise 1 off     # back to the monitor's own brightness
 
-python3 ddc.py rough 27GP950 30        # the monitor's own brightness, whole numbers only
+python3 ddc.py rough 1 30        # the monitor's own brightness, whole numbers only
 ```
+
+The list looks like this:
+
+```
+1: 27GP950, firmware 4.07, bank B
+   rough    13
+   precise  off
+2: 27GP95R, firmware 4.02, bank B
+   rough    9
+   precise  2.30, level 24, current 5
+```
+
+The number is the display output of the Mac, so a monitor should keep it while it is connected, even if you unplug another one. After reconnecting it or restarting the Mac, look at the list again.
+With two of the same model, set one of them to 0 to see which one it is.
 
 ### Rough and precise
 
 Both use the same scale from 0 to 100, and at whole numbers both give the same light (in the normal picture modes).
 
-| | `rough` = brightness | `precise` = light |
+| | `rough` | `precise` |
 |---|---|---|
 | What it is | the monitor's own setting, the slider in its menu. BetterDisplay changes the same one | an additional command of this patch that sets the light directly |
 | Values | whole numbers only: 0, 1, 2 ... 100. **No decimals** | 0 to 100 **with decimals**: 2.1, 2.3, 30.5 |
@@ -96,7 +110,7 @@ Both use the same scale from 0 to 100, and at whole numbers both give the same l
 | After a power cut | kept | forgotten, the monitor uses its own brightness again |
 | Without the patch | works | does not work |
 
-- **`precise` wins while it is active.** The slider and `rough` then have no visible effect until `precise MODEL off`.
+- **`precise` wins while it is active.** The slider and `rough` then have no visible effect until `precise 1 off`.
 - How fine it is: about 25 to 40 steps between two whole numbers up to 16, then about 7, and 2 to 4 above 30.
 - From very low light the first steps up are visible. Everything between 0 and 1 is the darkest light the LEDs can do.
 
@@ -125,15 +139,15 @@ Below 5 the pair can differ a little depending on where the fade started; the li
 **0 is no light at all**, not just dim. All three ways work:
 
 - brightness 0 in the monitor's menu
-- `python3 ddc.py rough 27GP950 0`
-- `python3 ddc.py precise 27GP950 0`
+- `python3 ddc.py rough 1 0`
+- `python3 ddc.py precise 1 0`
 
 The monitor keeps running and the Mac still sees it, but the screen is black, and so is **the monitor's own menu**. To get the light back, set a higher value
-the same way. After `precise 0`, use `precise 27GP950 off` or any other value; cutting the monitor's power also ends it.
+the same way. After `precise 0`, use `precise 1 off` or any other value; cutting the monitor's power also ends it.
 
 `off` does **not** mean light off. It switches the precise control off and returns to the monitor's own brightness.
 
-`ddc.py pair MODEL LEVEL CURRENT` sets the two raw numbers behind the light directly, without a fade, for experiments.
+`ddc.py pair 1 LEVEL CURRENT` sets the two raw numbers behind the light directly, without a fade, for experiments.
 
 For your own programs: DDC/CI command `E1` = brightness x 100 (1050 = 10.5; 0 = dark, 10000 = maximum, 65535 = off), `E0` = level x 256 + LED current. A Get of `E1` with the maximum 10000 means the patch is there.
 

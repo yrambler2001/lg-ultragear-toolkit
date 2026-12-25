@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline test of ddc.py's precise command: runs the machine code of a built package. Never talks to a monitor.  python3 test_ddc.py [27GP950|27GP95R]"""
-import functools, glob, os, sys
+import contextlib, functools, glob, io, os, sys
 import ddc, lgflash as L, make_package as K
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; sx = lambda v, b: v - (1 << b) if v >> (b - 1) & 1 else v; MASK = 0xffffffff
 class Cpu:
@@ -63,7 +63,7 @@ class Mon:
         for k, y in enumerate(d): c.w(s.MSG + k, y, 1)
         if d[2] == 3: c.run(s.lab['set'], [s.MSG], {s.x['set']: lambda R: setattr(s, 'b', d[5]) if d[3] == 0x10 else None}); return
         def get(R):
-            v = {0x10: (0, s.b), 0xc9: tuple(map(int, VER[s.model].split('.')))}.get(d[3], (0, 0))
+            v = {0x10: (0, s.b), 0xc9: tuple(map(int, VER[s.model].split('.'))), 0xfb: (0, 1), 0x50: (0, 2)}.get(d[3], (0, 0))
             for k, y in enumerate((0x6e, 0x88, 2, 0, d[3], 1, 0, 100, *v)): c.w(s.OUT + k, y, 1)
             return 8
         def csum(R):
@@ -98,6 +98,21 @@ def check(model):
                 s = Mon(model, bright, False); m = L.Monitor(s, ddc.time.sleep)
                 if start: ddc.set_pair(m, *start); s.settle()
                 s.drop, s.sets = gone, 0; ddc.set_light(m, None); s.settle(); assert s.shown == s.normal() and s.c.r(s.x['st'] + 2, 2) == 0, (start, bright, gone, s.shown)
+    # numbers: two monitors of the same model and one unknown; a command changes only the chosen one
+    P = '/arm-io/dcpext%d/dispext%d:dcpav-service-epic:0/DCPAVServiceProxy'; A, B, C_ = Mon(model, 30, False), Mon(model, 30, False), Mon(model, 30, False); C_.write = lambda *a: (_ for _ in ()).throw(L.Err('silent'))
+    mo = lambda s: L.Monitor(s, ddc.time.sleep); a, b, c = mo(A), mo(B), mo(C_); found = [(P % (3, 3), c), (P % (1, 1), b), (P % (0, 0), a)]
+    assert ddc.number(found) == ddc.number(found[::-1]) == [(1, a), (2, b), (4, c)] and ddc.number(found[:2]) == [(2, b), (4, c)] and ddc.number([('odd', a), ('odd', b)])[1][0] == 2 and ddc.number([]) == []
+    ddc.monitors = lambda: ddc.number(found); out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        for s, o, k in ((A, B, '1'), (B, A, '2')):
+            was = o.shown; ddc.main(['precise', k, '2.3']); s.settle(); assert abs(light(s.shown) / ref(230) - 1) < .03 and o.shown == was
+            ddc.main(['rough', k, '40']); assert s.b == 40 and o.b == 30; ddc.main(['precise', k, 'off']); s.settle(); assert s.shown == s.normal(); ddc.main(['rough', k, '30'])
+            s.settle()
+        ddc.main([])
+    assert out.getvalue().count(': %s, firmware' % model) == 2 and '\n4: no usable answer' in out.getvalue()
+    for k in ('3', '4', '0'):
+        try: ddc.main(['precise', k, '5']); raise AssertionError(k)
+        except L.Err: pass
     for bad in (-1, -.01, 100.01, 545, float('nan'), float('inf')):
         try: ddc.set_light(m, bad); raise AssertionError(bad)
         except L.Err: pass
