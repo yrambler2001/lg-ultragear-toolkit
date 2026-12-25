@@ -17,16 +17,17 @@ How to install the patch, control the light and make a dump is in the [main READ
 | MIN5_CUR64 | much darker everywhere, no flicker | LED current 64 instead of 255: this is the way below the floor |
 | first MIN20_DIM0 | **monitor did not start** | `pack.js` put the unpacked size one byte off; the boot loader reads it at `end - 6`. Fixed |
 
-`lgflash.py` now refuses images the boot loader could not unpack. Files named `DONOTUSE_...` in `obsolete/` would not start.
+The tools now refuse images the boot loader could not unpack. Files named `DONOTUSE_...` in `obsolete/` would not start.
 
 ## Low-level tools
 | File | Use |
 |---|---|
-| `lgflash.py` | `info`, `read`, `plan`, `write`, `rewrite`, `switch-old` over USB. `patch.py` uses it |
+| `lgflash.py` | `info`, `read`, `plan`, `write`, `rewrite`, `switch-old` over USB, without questions. For troubleshooting |
 | `make_package.py` | makes the packages, offline, needs node: `make_package.py 27GP95R --level 20 --dim 0 --fine` |
 | `read_test.py` | quick read-only flash test against the dump |
 | `rescue.py` | waits for a monitor that no longer starts to show up on USB and selects bank A. Did not help when it was needed: the monitor never appeared |
-| `test_lgflash.py`, `test_patch.py`, `test_dump.py`, `test_ddc.py` | tests on a simulated monitor, never open USB. `test_ddc.py` runs the machine code of the built package |
+| `lgmonitor/` | the code behind the scripts. Start with `models.py` (everything that depends on the model and firmware version) and `light_command.py` (the added machine code) |
+| `run_tests.py`, `tests/` | tests on simulated monitors, never touch a real one. They run the real machine code of the patch |
 
 ## Packages
 | File | Monitor | Contents |

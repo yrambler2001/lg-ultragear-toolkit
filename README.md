@@ -251,11 +251,11 @@ To read the program as code instead of bytes, use [`bin2src/`](bin2src/README.md
 | [`usb-update/`](usb-update/README.md) | everything above. Its README has the details: low-level tools, packages, banks, USB protocol, what went wrong |
 | [`pico-flasher/`](pico-flasher/README.md) | read, write and rescue through the flash chip with an RP2040 |
 | [`NOTES.md`](NOTES.md) | everything learned about the firmware: memory map, brightness code, protocols |
-| `unpack.js`, `pack.js` | take a flash dump apart and put it together again |
+| `unpack.js`, `pack.js`, `flashlib/` | take a flash dump apart and put it together again |
 | [`bin2src/`](bin2src/README.md) | turn a dump into assembly and C-like code |
 
 **Tests** never touch a monitor: `python3 usb-update/run_tests.py`, about 30 seconds. Most of them need the private dumps of both monitors and are skipped without them.
-Code style: `uvx ruff check` and `uvx ruff format`, with the settings in `ruff.toml`.
+Code style: `uvx ruff check` and `uvx ruff format`, with the settings in `ruff.toml`; JavaScript: `npx prettier@3`.
 
 ## Private files
 

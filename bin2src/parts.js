@@ -6,133 +6,267 @@
  *
  * parts.tsv columns: name, language, load address, code end, setup arguments for SetupPart.java
  */
+
 const fs = require('fs');
 const path = require('path');
-const { inflateAt, findBanks, APP_HDR } = require('../unpack.js');
+const { findBanks, findProgram, readHeader } = require('../flashlib/scaler.js');
+const { fail, writeFile, runTool } = require('../flashlib/util.js');
 
-const AEON = 'AEON:LE:32:R2', I8051 = '8051:BE:16:default';
-const h = (n) => '0x' + n.toString(16);
-const [file, out] = process.argv.slice(2);
-if (!out) { console.error('usage: node parts.js dump.bin outDir'); process.exit(2); }
-const buf = fs.readFileSync(file), parts = [];
-const fail = (m) => { console.error('Error: ' + m); process.exit(1); };
-const blank = (v) => v === 0 || v === 0xff;
-const trimEnd = (from, to) => { while (to > from && blank(buf[to - 1])) to--; return to; };
-// Reset code of every AEON image, at +0x100.
-const isReset = (o) => buf.readUInt32BE(o) === 0x506001c0;
+const AEON = 'AEON:LE:32:R2';
+const I8051 = '8051:BE:16:default';
+const VIDEO_CHIP_TEXT = 'HDCPHandler_EnableHdcpTxOnHDMI';
 
-const MMIO = 'block:mmio:0xa0000000:0x400000:v', SRAM = 'block:sram:0xb0000000:0x40000:';
-function add(name, lang, base, data, codeEnd, setup) {
-  parts.push({ name, lang, base, data, codeEnd: codeEnd ?? base + data.length, setup });
+const RESET_OFFSET = 0x100;
+const RESET_CODE = 0x506001c0; // the first instruction of every AEON program, at RESET_OFFSET
+const LJMP_8051 = 0x02;
+
+const RAM_END = 0x1000000;
+const STUB_SIZE = 0x3800; // the packed program starts behind the loader stub
+const STAGE2_ADDRESS = 0x1000100;
+const HDCP_ADDRESS = 0xa00000;
+const HDCP_RAM_SIZE = 0x100000;
+const SRAM_ADDRESS = 0xb0000000;
+const SRAM_SIZE = 0x40000;
+const HIGH_LOAD_ADDRESS = 0xffc00000;
+
+const hex = (number) => '0x' + number.toString(16);
+const block = (name, start, size, flags = '') => `block:${name}:${hex(start)}:${hex(size)}:${flags}`;
+const entry = (address, name = 'reset') => `entry:${hex(address)}:${name}`;
+const MMIO = block('mmio', 0xa0000000, 0x400000, 'v');
+const SRAM = block('sram', SRAM_ADDRESS, SRAM_SIZE);
+
+const startsWithReset = (data, offset) => data.readUInt32BE(offset + RESET_OFFSET) === RESET_CODE;
+
+/** The range without the unused bytes at its end. */
+function trimmed(data, from, to) {
+  let end = to;
+  while (end > from && (data[end - 1] === 0 || data[end - 1] === 0xff)) end--;
+  return data.subarray(from, end);
 }
 
-function scaler(banks) {
-  // Boot chain, shared by the banks
-  add('pm_boot_8051', I8051, 0, buf.subarray(0, trimEnd(0, 0x100)), null, ['entry:0x0:reset']);
-  if (isReset(0x100)) {
-    const end = trimEnd(0x2000, 0x7100);
-    add('boot_stage1', AEON, 0, buf.subarray(0, end), end, ['entry:0x100:reset', MMIO, SRAM]);
-    const src = stage2Source(end);
-    if (!src) console.warn('warning: boot stage 2 not found');
-    else {
-      add('boot_stage2', AEON, src.dst, buf.subarray(src.flash, src.flash + src.size), null,
-        [`entry:${h(src.dst)}:entry`, MMIO, SRAM, `file:flash:0x0:${h(end)}:${path.resolve(file)}`]);
-    }
-  }
-  for (const { name, base } of banks) {
-    const p = name ? name + '_' : '', b = buf.subarray(base), u = (o) => b.readUInt32LE(APP_HDR + o);
-    for (const [n, o, lim] of [['pm51', 0x11080, 0x20000], ['mcu2_8051', 0x21080, 0x31000]]) {
-      if (b[o] === 0x02) add(p + n, I8051, 0, buf.subarray(base + o, trimEnd(base + o, base + lim)), null, ['vectors8051']);
-    }
-    // Main program: the loader copies the uncompressed head to the RAM base and inflates the body behind it.
-    const start = u(0), ram = u(4), end = u(0xc);
-    let app = null;
-    for (let o = start + 0x3800; o < end && !app; o += 16) app = b.readUInt32LE(o) ? inflateAt(b, o, end) && { o, ...inflateAt(b, o, end) } : null;
-    if (!app) fail(`${p}main program not found`);
-    const image = Buffer.concat([b.subarray(start, app.o), app.data]);
-    const top = ram + image.length;
-    add(p + 'main', AEON, ram, image, null,
-      [`entry:${h(ram + 0x100)}:reset`, `block:bss:${h(top)}:${h(0x1000000 - top)}:`, MMIO, SRAM]);
-    // HDCP processor: 8-byte header, then an image for 0xa00000. A bank hit by an update has other data here.
-    const s = base + 0x1b0008;
-    if (isReset(s + 0x100)) {
-      const e = trimEnd(s, base + 0x1c8000);
-      add(p + 'secu_r2', AEON, 0xa00000, buf.subarray(s, e), null,
-        ['entry:0xa00100:reset', `block:ram:${h(0xa00000 + e - s)}:${h(0x100000 - (e - s))}:`, MMIO, SRAM]);
-    }
-  }
-}
-
-// Constants built by b.movhi + b.addi/b.ori: [{ at, reg, value }]
-function addressPairs(b) {
-  const list = [];
-  for (let i = 0; i + 8 <= b.length; i++) {
-    if (b[i] >> 2 !== 0x30 || (b[i + 3] & 31) !== 1) continue;
-    const w = b.readUInt32BE(i), reg = (w >>> 21) & 31, hi = (w >>> 5) & 0xffff;
-    for (let k = i + 4; k + 4 <= b.length && k < i + 24; k++) {
-      const op = b[k] >> 2;
-      if ((op !== 0x3f && op !== 0x32) || (b.readUInt16BE(k) & 31) !== reg) continue;
-      const lo = b.readUInt16BE(k + 2);
-      list.push({ at: i, reg, value: (hi * 0x10000 + (op === 0x3f && lo & 0x8000 ? lo - 0x10000 : lo)) >>> 0 });
+/** Constants that are built by b.movhi and b.addi or b.ori: [{ at, register, value }] */
+function findConstants(code) {
+  const MOVHI = 0x30;
+  const ADDI = 0x3f;
+  const ORI = 0x32;
+  const MAX_DISTANCE = 24;
+  const constants = [];
+  for (let at = 0; at + 8 <= code.length; at++) {
+    if (code[at] >> 2 !== MOVHI || (code[at + 3] & 31) !== 1) continue;
+    const word = code.readUInt32BE(at);
+    const register = (word >>> 21) & 31;
+    const upper = (word >>> 5) & 0xffff;
+    for (let next = at + 4; next + 4 <= code.length && next < at + MAX_DISTANCE; next++) {
+      const opcode = code[next] >> 2;
+      const source = code.readUInt16BE(next) & 31;
+      if ((opcode !== ADDI && opcode !== ORI) || source !== register) continue;
+      const lower = opcode === ADDI ? code.readInt16BE(next + 2) : code.readUInt16BE(next + 2);
+      constants.push({ at, register, value: (upper * 0x10000 + lower) >>> 0 });
       break;
     }
   }
-  return list;
+  return constants;
 }
 
-// Stage 1 calls copy(r3 = DRAM address, r4 = flash address, r5 = size).
-function stage2Source(end) {
-  const p = addressPairs(buf.subarray(0, end));
-  const i = p.findIndex((x, k) => x.reg === 3 && x.value === 0x1000100 && p[k + 1]?.reg === 4 && p[k + 2]?.reg === 5
-    && p[k + 2].at - x.at < 32);
-  return i < 0 ? null : { dst: 0x1000100, flash: p[i + 1].value, size: p[i + 2].value };
+// ------------------------------------------------------------------------------ chip 1: scaler
+
+/** Stage 1 calls copy(r3 = address in DRAM, r4 = address in the flash, r5 = size). */
+function findStage2(stage1) {
+  const constants = findConstants(stage1);
+  const index = constants.findIndex((target, i) => {
+    const [source, size] = constants.slice(i + 1, i + 3);
+    return (
+      target.register === 3 &&
+      target.value === STAGE2_ADDRESS &&
+      source?.register === 4 &&
+      size?.register === 5 &&
+      size.at - target.at < 32
+    );
+  });
+  if (index < 0) return null;
+  return { offset: constants[index + 1].value, size: constants[index + 2].value };
 }
 
-// The end of these images is the initial contents of SRAM. Its size is where the startup code begins to
-// clear memory, and it ends at the image end rounded up to 16 bytes. Only used if code pointers hit strings in it.
-function sramData(image) {
-  const pairs = addressPairs(image), clear = pairs.find((p) => p.at > 0x100 && p.at < 0x200 && p.reg === 3 && p.value >= 0xb0000000);
-  if (!clear) return null;
-  const size = clear.value - 0xb0000000, src = ((image.length + 15) & ~15) - size;
-  if (size === 0 || src < 0x1000) return null;
-  let strings = 0;
-  for (const t of new Set(pairs.map((p) => p.value))) {
-    if (t < 0xb0000000 || t >= clear.value) continue;
-    const o = t - 0xb0000000 + src;
-    let k = o;
-    while ((image[k] >= 0x20 && image[k] < 0x7f) || image[k] === 10 || image[k] === 13) k++;
-    if (image[o - 1] === 0 && k - o >= 3 && image[k] === 0) strings++;
+/** The boot chain is shared by the banks. */
+function bootParts(flash, file) {
+  const parts = [
+    { name: 'pm_boot_8051', language: I8051, base: 0, data: trimmed(flash, 0, 0x100), setup: [entry(0)] },
+  ];
+  if (!startsWithReset(flash, 0)) return parts;
+  const stage1 = flash.subarray(0, 0x2000 + trimmed(flash, 0x2000, 0x7100).length);
+  parts.push({
+    name: 'boot_stage1',
+    language: AEON,
+    base: 0,
+    data: stage1,
+    setup: [entry(RESET_OFFSET), MMIO, SRAM],
+  });
+  const stage2 = findStage2(stage1);
+  if (!stage2) {
+    console.warn('warning: boot stage 2 not found');
+    return parts;
   }
-  if (!strings) return null; // chip 2 main: the image ends in code
-  // Jump tables in that data hold absolute code addresses, which give the load address (0 or 0xffc00000).
-  let high = 0, low = 0;
-  for (let o = src; o + 4 <= Math.min(src + size, image.length); o += 4) {
-    const v = image.readUInt32LE(o);
-    if (v > 0xffc01000 && v < 0xffc00000 + image.length) high++;
-    if (v > 0x1000 && v < image.length) low++;
-  }
-  return { src, size, strings, base: high > 16 && high > low / 4 ? 0xffc00000 : 0 };
+  parts.push({
+    name: 'boot_stage2',
+    language: AEON,
+    base: STAGE2_ADDRESS,
+    data: flash.subarray(stage2.offset, stage2.offset + stage2.size),
+    setup: [
+      entry(STAGE2_ADDRESS, 'entry'),
+      MMIO,
+      SRAM,
+      `file:flash:0x0:${hex(stage1.length)}:${path.resolve(file)}`,
+    ],
+  });
+  return parts;
 }
 
-function video() {
-  for (const [name, at, lim] of [['main', 0, 0x8ff00], ['secu_r2', 0x90000, 0x9fe00], ['boot', 0xa0000, 0xb0000]]) {
-    if (!isReset(at + 0x100)) continue;
-    const image = buf.subarray(at, trimEnd(at, lim)), d = sramData(image);
-    const base = d ? d.base : 0;
-    add(name, AEON, base, image, null, [`entry:${h(base + 0x100)}:reset`, MMIO,
-      ...(d ? [`copy:sram_data:0xb0000000:${h(base + d.src)}:${h(d.size)}`] : []),
-      `block:sram:${h(0xb0000000 + (d ? d.size : 0))}:${h(0x40000 - (d ? d.size : 0))}:`]);
-    if (d) console.log(`  ${name}: initial SRAM data at ${h(d.src)}, ${h(d.size)} bytes, ${d.strings} string pointers match, load address ${h(d.base)}`);
-  }
+/** The loader copies the uncompressed stub to the RAM base and inflates the program behind it. */
+function mainPart(bank, prefix) {
+  const { start, ramStart, end } = readHeader(bank);
+  const program = findProgram(bank, start + STUB_SIZE, end);
+  if (!program) fail(`${prefix}main program not found`);
+  const data = Buffer.concat([bank.subarray(start, program.offset), program.data]);
+  const top = ramStart + data.length;
+  return {
+    name: prefix + 'main',
+    language: AEON,
+    base: ramStart,
+    data,
+    setup: [entry(ramStart + RESET_OFFSET), block('bss', top, RAM_END - top), MMIO, SRAM],
+  };
 }
 
-const banks = findBanks(buf);
-if (banks.length) scaler(banks);
-else if (buf.includes('HDCPHandler_EnableHdcpTxOnHDMI')) video();
-else fail(`${file}: not a known LG scaler or video chip dump`);
+/** An 8-byte header, then an image. A bank hit by an update has other data here. */
+function hdcpPart(flash, base, prefix) {
+  const start = base + 0x1b0008;
+  if (!startsWithReset(flash, start)) return null;
+  const data = trimmed(flash, start, base + 0x1c8000);
+  const freeRam = block('ram', HDCP_ADDRESS + data.length, HDCP_RAM_SIZE - data.length);
+  return {
+    name: prefix + 'secu_r2',
+    language: AEON,
+    base: HDCP_ADDRESS,
+    data,
+    setup: [entry(HDCP_ADDRESS + RESET_OFFSET), freeRam, MMIO, SRAM],
+  };
+}
 
-fs.mkdirSync(out, { recursive: true });
-fs.writeFileSync(path.join(out, 'parts.tsv'), parts.map((p) => {
-  fs.writeFileSync(path.join(out, p.name + '.bin'), p.data);
-  return [p.name, p.lang, h(p.base), h(p.codeEnd), ...p.setup].join('\t');
-}).join('\n') + '\n');
+function bankParts(flash, { name, base }) {
+  const prefix = name ? name + '_' : '';
+  const parts = [];
+  for (const [part, start, end] of [
+    ['pm51', 0x11080, 0x20000],
+    ['mcu2_8051', 0x21080, 0x31000],
+  ]) {
+    if (flash[base + start] !== LJMP_8051) continue;
+    parts.push({
+      name: prefix + part,
+      language: I8051,
+      base: 0,
+      data: trimmed(flash, base + start, base + end),
+      setup: ['vectors8051'],
+    });
+  }
+  parts.push(mainPart(flash.subarray(base), prefix));
+  const hdcp = hdcpPart(flash, base, prefix);
+  if (hdcp) parts.push(hdcp);
+  return parts;
+}
+
+// ------------------------------------------------------------------------- chip 2: video input
+
+const isPrintable = (byte) => (byte >= 0x20 && byte < 0x7f) || byte === 10 || byte === 13;
+
+/** Counts the constants that point to the start of a text in the SRAM data at this offset. */
+function countTextPointers(image, constants, offset, sramEnd) {
+  let count = 0;
+  for (const address of new Set(constants.map(({ value }) => value))) {
+    if (address < SRAM_ADDRESS || address >= sramEnd) continue;
+    const start = address - SRAM_ADDRESS + offset;
+    let end = start;
+    while (isPrintable(image[end])) end++;
+    if (image[start - 1] === 0 && end - start >= 3 && image[end] === 0) count++;
+  }
+  return count;
+}
+
+/** Jump tables in the data hold absolute code addresses, which give the load address. */
+function findLoadAddress(image, offset, size) {
+  let high = 0;
+  let low = 0;
+  for (let at = offset; at + 4 <= Math.min(offset + size, image.length); at += 4) {
+    const value = image.readUInt32LE(at);
+    if (value > HIGH_LOAD_ADDRESS + 0x1000 && value < HIGH_LOAD_ADDRESS + image.length) high++;
+    if (value > 0x1000 && value < image.length) low++;
+  }
+  return high > 16 && high > low / 4 ? HIGH_LOAD_ADDRESS : 0;
+}
+
+/**
+ * The end of these images is the initial contents of SRAM. Its size is where the startup code begins to
+ * clear memory, and it ends at the image end rounded up to 16 bytes. Only used if code points to texts in it.
+ */
+function findSramData(image) {
+  const constants = findConstants(image);
+  const clearStart = constants.find(
+    ({ at, register, value }) => at > 0x100 && at < 0x200 && register === 3 && value >= SRAM_ADDRESS,
+  );
+  if (!clearStart) return null;
+  const size = clearStart.value - SRAM_ADDRESS;
+  const offset = ((image.length + 15) & ~15) - size;
+  if (size === 0 || offset < 0x1000) return null;
+  const textPointers = countTextPointers(image, constants, offset, clearStart.value);
+  if (!textPointers) return null; // the main program: its image ends in code
+  return { offset, size, textPointers, base: findLoadAddress(image, offset, size) };
+}
+
+function videoParts(flash) {
+  const parts = [];
+  for (const [name, start, end] of [
+    ['main', 0, 0x8ff00],
+    ['secu_r2', 0x90000, 0x9fe00],
+    ['boot', 0xa0000, 0xb0000],
+  ]) {
+    if (!startsWithReset(flash, start)) continue;
+    const data = trimmed(flash, start, end);
+    const sram = findSramData(data);
+    const base = sram?.base ?? 0;
+    const used = sram?.size ?? 0;
+    const setup = [entry(base + RESET_OFFSET), MMIO];
+    if (sram) {
+      const source = hex(base + sram.offset);
+      setup.push(`copy:sram_data:${hex(SRAM_ADDRESS)}:${source}:${hex(sram.size)}`);
+      console.log(
+        `  ${name}: initial SRAM data at ${hex(sram.offset)}, ${hex(sram.size)} bytes, ` +
+          `${sram.textPointers} string pointers match, load address ${hex(base)}`,
+      );
+    }
+    setup.push(block('sram', SRAM_ADDRESS + used, SRAM_SIZE - used));
+    parts.push({ name, language: AEON, base, data, setup });
+  }
+  return parts;
+}
+
+// ---------------------------------------------------------------------------------------- main
+
+function main([file, outputFolder]) {
+  if (!outputFolder) fail('usage: node parts.js dump.bin outDir');
+  const flash = fs.readFileSync(file);
+  const banks = findBanks(flash);
+  let parts;
+  if (banks.length) {
+    parts = [...bootParts(flash, file), ...banks.flatMap((bank) => bankParts(flash, bank))];
+  } else if (flash.includes(VIDEO_CHIP_TEXT)) {
+    parts = videoParts(flash);
+  } else {
+    fail(`${file}: not a known LG scaler or video chip dump`);
+  }
+  const lines = parts.map(({ name, language, base, data, setup }) => {
+    writeFile(path.join(outputFolder, name + '.bin'), data);
+    return [name, language, hex(base), hex(base + data.length), ...setup].join('\t');
+  });
+  writeFile(path.join(outputFolder, 'parts.tsv'), lines.join('\n') + '\n');
+}
+
+runTool(main);

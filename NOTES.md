@@ -276,7 +276,7 @@ entry: panel type 5, LM270WR8-SSA1. The configuration word `0287` >> 7 = 5 selec
 - `make_package.py --fine` uses current = brightness x brightness instead (255 from brightness 16). Starts and runs on the 27GP95R.
 - **Own DDC/CI commands (added by default), on both monitors since 2026-12-24, the current version since 2026-12-25.** Command `52` is unchanged.
   - **`E1` = brightness with decimals, the monitor fades by itself.** 0 = dark, 1 to 10000 = 0.01 to 100.00, 65535 = fade back to normal brightness; anything else is
-    ignored. At whole numbers exactly the slider's light, in between level and current in between (`light` and `level` in `cmd_code`). Get returns the wanted value
+    ignored. At whole numbers exactly the slider's light, in between level and current in between (`_set_light` in `usb-update/lgmonitor/light_command.py`). Get returns the wanted value
     (65535 when off) with the maximum 10000; other firmware answers "unknown" with 65535, so this tells whether the patch runs.
   - The version number stays LG's (4.02 / 4.07). Earlier versions reported 4.08 to 4.15 and took E1 = level x current (20 to 27795, 0 = normal); `ddc.py` still knows them.
   - `E0` = both numbers at once without a fade: level x 256 + LED current, 0 = normal brightness. Get returns what is shown now, so it can be used to watch a fade.
@@ -288,7 +288,7 @@ entry: panel type 5, LM270WR8-SSA1. The configuration word `0287` >> 7 = 5 selec
     direction, one after the other, and `off` needs no detour: the firmware's own pairs lie on the same line.
   - Simulated against the first version: wrong-way movement over 5% on `off` 0.7% of cases instead of 58%; on other changes 3% instead of 0.6%, nearly all of them
     below 2% light; the same value ends on the same pair (first version: up to 30 different ones). Price: about 850 different values, steps up to 5% below 20%.
-  - The code (1466 bytes, `cmd_code` in `make_package.py`) replaces an unused menu page at `2c19fa` (27GP95R) / `2c19ac` (27GP950); the 5 calls of the
+  - The code (1466 bytes, `usb-update/lgmonitor/light_command.py`) replaces an unused menu page at `2c19fa` (27GP95R) / `2c19ac` (27GP950); the 5 calls of the
     original Set, Get and "send to LED driver" functions go through it. RAM: `53e71e` and `53f564`-`53f571` / `54076e` and `5415b4`-`5415c1`, used by nothing else, cleared at every start.
   - Still unused as Set and Get codes on both models: `E3 EC ED EE F1 F2 F3 FC FD FF`.
 - **The LED driver link is 8-bit.** `FUN_00242906` (27GP95R) sends only the low byte of each number, 30 bytes per packet, so a larger current
