@@ -26,17 +26,35 @@ The patch keeps LG's version number. `patch.py status` asks the monitor itself w
 
 ## Install the patch
 
-Needs an Apple Silicon Mac, Python 3 and node. The packages must be in `usb-update/` (see *Private files*).
+Needs an Apple Silicon Mac, Python 3 and node. Connect one monitor by USB **and** video, close BetterDisplay and LG OnScreen Control, keep the Mac on power.
+
+**1. Check the firmware version**
 
 ```
 cd usb-update
-python3 patch.py status        # which monitor and firmware, changes nothing
-python3 patch.py               # install
+python3 patch.py status        # changes nothing
 ```
 
-1. Connect one monitor by USB **and** video. Close BetterDisplay and LG OnScreen Control, keep the Mac on power.
-2. Run the command and type the model name to confirm. Do not touch the monitor or its cables until it is done.
-3. Unplug the monitor's **power cable** for 10 seconds (the power button is not enough). `patch.py status` must then say "patched".
+The patch is made for exactly **4.02 (27GP95R)** and **4.07 (27GP950)**. For any other version the patch must be updated first; `patch.py` refuses it.
+
+**2. Dump the firmware of your monitor over USB.** The patch is built from it, LG's firmware is not in this repository.
+
+```
+python3 dump_usb.py 27GP95R ../fw/27gp95r.bin      # about 1.5 hours
+python3 dump_usb.py 27GP950 ../fw/27gp950.bin      # about 4 to 5 hours
+```
+
+Use these file names, `patch.py` looks for them. Changes nothing in the monitor's flash. Afterwards unplug the monitor's **power cable** for 10 seconds.
+Keep the dump: it is your backup, and private. *`dump_usb.py` has so far run only in simulation; the times are estimates.*
+
+**3. Patch**
+
+```
+python3 patch.py
+```
+
+Type the model name to confirm. Do not touch the monitor or its cables until it is done. Then unplug the **power cable** for 10 seconds again
+(the power button is not enough). `patch.py status` must now say "patched".
 
 This installs the finer brightness and the additional DDC command that `ddc.py precise` needs. To leave that command out:
 `python3 patch.py --no-additional-precise-ddc-command`
@@ -154,7 +172,7 @@ For your own programs: DDC/CI command `E1` = brightness x 100 (1050 = 10.5; 0 = 
 ## Dump the firmware over USB
 
 ```
-python3 dump_usb.py 27GP950 ../fw/27gp950_new.bin      # about 2.5 hours, 27GP95R about 50 minutes
+python3 dump_usb.py 27GP950 ../fw/27gp950_new.bin      # another dump: about 2.5 hours, 27GP95R 50 minutes
 python3 dump_usb.py check ../fw/27gp950_new.bin        # check a dump, no monitor needed
 ```
 
@@ -236,7 +254,7 @@ To read the program as code instead of bytes, use [`bin2src/`](bin2src/README.md
 | `unpack.js`, `pack.js` | take a flash dump apart and put it together again |
 | [`bin2src/`](bin2src/README.md) | turn a dump into assembly and C-like code |
 
-**Tests** never touch a monitor, but need the private dumps and packages: `test_lgflash.py`, `test_patch.py`, `test_dump.py` and `test_ddc.py` in `usb-update/`.
+**Tests** never touch a monitor, but need the private dumps and packages: `test_lgflash.py`, `test_patch.py`, `test_dump.py`, `test_from_dump.py` and `test_ddc.py` in `usb-update/`.
 Run them after every change to the tools.
 
 ## Private files

@@ -15,13 +15,13 @@
   python3 make_package.py 27GP95R --flat --version 4.15         test: 0-100% almost the same level
   python3 make_package.py 27GP950 --curve 5,50,95,109           set all four points (0, 30, 80, 100%)
 
-Starts from the unmodified ..._STOCK*.zip in this folder. Needs node (uses ../unpack.js and ../pack.js).
+Starts from your dump, ../fw/27gp950.bin or ../fw/27gp95r.bin (made with dump_usb.py), or from an unmodified ..._STOCK*.zip in this folder. Needs node (uses ../unpack.js and ../pack.js).
 --level and --curve change curves 0 and 2 (normal SDR modes); add --all-curves to lower 0% of curves 3-5 (HDR etc.) too.
 
 The table that counts is the one for the panel LM270WR8-SSA1. The firmware copies it over the general table (0x154 bytes
 later, 255/400/1511/2308) at every start, so changing the general table has no effect.
 """
-import argparse, glob, os, shutil, struct, subprocess, sys, tempfile
+import argparse, glob, hashlib, os, shutil, struct, subprocess, sys, tempfile
 import lgflash as L
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 # offset of the table and of the "minor version" instruction in the unpacked program
@@ -246,25 +246,45 @@ def patch(app, model, a):
         if maj != 4 or not lo <= mi <= hi: raise L.Err('%s test versions must be 4.%02d to 4.%d (the tools tell the models apart by version)' % (model, lo, hi))
         assert b[m['ver']:m['ver'] + 2] == bytes([0x98, 0xe0 | m['minor']]); b[m['ver'] + 1] = 0xe0 | mi
     return bytes(b)
+# the original firmware the patch was made for: SHA-256 of the program in bank A, resource version, where the resources are
+ORIGINAL = {'27GP95R': ('4.02', 'fb88e3799c802e1e8bc252fdee6b6c5e6d148a5e8d57f57458aef71d2c1645af', '1.00', 0x1b0000),
+            '27GP950': ('4.07', 'af2f44c02033043b9e578222c22a35235a607c1a402be51a00615d92e5ff758a', '2.0c', 0x9a0000)}
+def dump_file(model): return next((p for p in (HERE + '/../fw/%s%s.bin' % (model.lower(), x) for x in ('', ' 1')) if os.path.exists(p)), None)
+def from_dump(d, model):
+    """dump of the 16 MB chip -> the image LG's update would contain. Also works with a dump of a patched monitor, the original is still in bank A"""
+    ver, sha, res, at = ORIGINAL[model]
+    if len(d) != 0x1000000: raise L.Err('the dump must have 16 MB, this one has %d bytes' % len(d))
+    if hashlib.sha256(d[0x11000:0x1b0000]).hexdigest() != sha: raise L.Err('bank A in the dump is not the firmware %s of the %s. The patch was made for exactly that version and must be updated for any other one' % (ver, model))
+    r = d[:0x10000] + bytes(0x1000) + d[0x11000:0x1b0000] + d[at:at + 0x584ed8]; return r + L.crc(r).to_bytes(4, 'big')
+def original(model):
+    """(image, STOCK package or None)"""
+    z = glob.glob(HERE + '/MODEL_%s_*STOCK*.zip' % model)
+    if len(z) > 1: raise L.Err('more than one STOCK package for the ' + model)
+    if z: return L.load(z[0])[1], z[0]
+    p = dump_file(model)
+    if not p: raise L.Err('the original firmware is missing. First dump it from your monitor:\n  python3 dump_usb.py %s ../fw/%s.bin' % (model, model.lower()))
+    img = from_dump(open(p, 'rb').read(), model); L.check(img, model); return img, None
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter); p.add_argument('model', choices=M)
     g = p.add_mutually_exclusive_group(required=True); g.add_argument('--level', type=int); g.add_argument('--curve', type=lambda s: tuple(map(int, s.split(',')))); g.add_argument('--flat', action='store_true'); q = p.add_mutually_exclusive_group()
     p.add_argument('--all-curves', action='store_true'); p.add_argument('--version'); q.add_argument('--current', type=int); q.add_argument('--dim', type=int); p.add_argument('--fine', action='store_true'); p.add_argument('--no-additional-precise-ddc-command', action='store_true', dest='plain'); p.add_argument('--out'); a = p.parse_args(); m = M[a.model]
     if a.fine and a.dim is None: raise L.Err('--fine needs --dim')
     a.cmd = a.fine and a.dim == 0 and not a.plain                                   # with our DDC commands
-    stock = glob.glob(HERE + '/MODEL_%s_*STOCK*.zip' % a.model)
-    if len(stock) != 1: raise L.Err('need exactly one stock package for the ' + a.model)
     tag = 'FLATTEST' if a.flat else 'MIN%d' % (a.level if a.level is not None else a.curve[0]) + ('' if a.current is None else '_CUR%d' % a.current) + ('' if a.dim is None else '_%s%d' % ('FADE' if a.cmd else 'FINE' if a.fine else 'DIM', a.dim)); v = a.version or '4.%02d' % m['minor']
     out = a.out or '%s/MODEL_%s_%s_%s.zip' % (HERE, a.model, m['pack'].format(v=v), tag)
     if os.path.exists(out): raise L.Err('already exists: ' + out)
-    _, img, _ = L.load(stock[0]); pw = a.model + '!LGdasusodkug!@#'
+    img, stock = original(a.model); pw = a.model + '!LGdasusodkug!@#'
     with tempfile.TemporaryDirectory() as t:
         open(t + '/full.bin', 'wb').write(img.ljust(0x1000000, b'\xff')); run = lambda *c: subprocess.run(c, check=True, stdout=subprocess.DEVNULL)
         run('node', ROOT + '/unpack.js', '-o', t + '/un', t + '/full.bin'); d = glob.glob(t + '/un/*/')[0]; f = d + 'main_app/main_app.bin'
         app = open(f, 'rb').read(); new = patch(app, a.model, a); open(f, 'wb').write(new)
         run('node', ROOT + '/pack.js', '-o', t + '/pk', '--base', t + '/full.bin', d); r = open(glob.glob(t + '/pk/*.bin')[0], 'rb').read()[:len(img)]
         L.check(r, a.model); assert r[:0x10000] == img[:0x10000] and r[0x1b0000:-4] == img[0x1b0000:-4] and L.app(r) == new
-        run('/usr/bin/unzip', '-q', '-P', pw, stock[0], '-d', t + '/z'); old = glob.glob(t + '/z/images/Scaler/*.bin')[0]; os.remove(old)
+        if stock: run('/usr/bin/unzip', '-q', '-P', pw, stock, '-d', t + '/z')
+        else:                                                                    # only the scaler, enough for our tools
+            os.makedirs(t + '/z/images/Scaler'); open(t + '/z/images/Scaler/original.bin', 'wb').close()
+            open(t + '/z/images.txt', 'w').write('img=images/Scaler/original.bin\narea=\nver=%s\nres=%s\n' % (ORIGINAL[a.model][0], ORIGINAL[a.model][2]))
+        old = glob.glob(t + '/z/images/Scaler/*.bin')[0]; os.remove(old)
         nm = '%s_MSTAR_MST9W00V4_V%s_0x%08X_%s.bin' % (a.model, v, sum(r) & 0xffffffff, tag.lower()); open(os.path.dirname(old) + '/' + nm, 'wb').write(r)
         x = open(t + '/z/images.txt', newline='').read(); ov = x.split('ver=')[1].split()[0]; x = x.replace(os.path.basename(old), nm).replace('ver=' + ov, 'ver=' + v, 1); open(t + '/z/images.txt', 'w', newline='').write(x)
         subprocess.run(['zip', '-q', '-X', '-D', '-P', pw, '-r', t + '/o.zip', 'images', 'images.txt'], cwd=t + '/z', check=True); L.load_as(t + '/o.zip', a.model); shutil.move(t + '/o.zip', out)

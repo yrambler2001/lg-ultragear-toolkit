@@ -22,7 +22,7 @@ def package(model, mode='FADE'):
         print('building the package for the %s ...' % model, flush=True)
         r = subprocess.run([sys.executable, HERE + 'make_package.py', model, '--level', '20', '--dim', '0'] + ['--fine'] + ['--no-additional-precise-ddc-command'] * (mode == 'FINE'), capture_output=True, text=True)
         f = glob.glob(pat)
-        if r.returncode or not f: raise L.Err('building failed: ' + (r.stdout + r.stderr)[-500:])
+        if r.returncode or not f: raise L.Err((r.stdout + r.stderr).split('STOPPED: ')[-1].strip()[-600:])
     m, img, res = L.load(f[0]); assert m == model; return f[0], img, res
 def confirm(model, ask):
     if ask('Type %s to continue, anything else to stop: ' % model).strip().upper() != model: raise L.Err('stopped, nothing was changed')
@@ -56,7 +56,7 @@ def main(a):
         print(package(a.model, mode)[0]); return 0
     if a.what != 'status': apps_closed()
     m = L.Monitor(L.Hid()); i = m.info(); L.show(i)
-    if not i['model']: raise L.Err('this firmware version is not supported')
+    if not i['model']: raise L.Err('firmware version %d.%02d is not known. The patch was made for 4.02 (27GP95R) and 4.07 (27GP950) and must be updated for any other one' % i['version'])
     print('firmware: ' + ('patched' if i['spare_bank'] == 1 else 'original') + (', with the precise light command' if L.has_light(m) else '') + ', selected bank: ' + ('B' if i['spare_bank'] == 1 else 'A'))
     if a.what == 'status': return 0
     keep = subprocess.Popen(['caffeinate', '-dims', '-w', str(os.getpid())])

@@ -34,8 +34,8 @@ How to install the patch, control the light and make a dump is in the [main READ
 | `..27GP95R_SV4.02..MIN20_FADE0` | 27GP95R | what `patch.py` installs. **Installed** |
 | `..27GP950_SV4.07..MIN20_FADE0` | 27GP950 | what `patch.py` installs. Not installed yet; the monitor has the first version, 4.08 |
 | `..MIN20_FINE0` | both | with `--no-additional-precise-ddc-command`. Not tested in this form |
-| `..27GP95R_SV4.01..STOCK402` | 27GP95R | original 4.02 from the dump. The patcher needs it |
-| `..27GP950_SV4.06..STOCK407` | 27GP950 | LG's original 4.07. The patcher needs it |
+| `..27GP95R_SV4.01..STOCK402` | 27GP95R | original 4.02 from the dump. Optional: without it the patcher uses the dump in `fw/` |
+| `..27GP950_SV4.06..STOCK407` | 27GP950 | LG's original 4.07. Optional: without it the patcher uses the dump in `fw/` |
 | `obsolete/` | both | earlier tests. Do not install |
 
 - **Never use a file on the other model.** `lgflash.py` refuses it.

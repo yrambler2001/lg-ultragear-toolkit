@@ -5,7 +5,8 @@
   python3 dump_usb.py 27GP950 OUT.bin    the same, but only that model (27GP950 or 27GP95R); needed when both are on USB
   python3 dump_usb.py check FILE.bin     check a finished dump (no monitor needed)
 
-Takes about 2.5 hours for the 27GP950 and 50 minutes for the 27GP95R (blocks that changed since the old dump are read twice). BetterDisplay closed, hands off.
+Takes about 2.5 hours for the 27GP950 and 50 minutes for the 27GP95R (blocks that changed since the old dump are read twice).
+The first dump takes twice as long, because every block is read twice. BetterDisplay closed, hands off.
 Every 64 KB is saved at once to OUT.bin.part. Ctrl-C is safe at any time. Before continuing, unplug the monitor's power for 10 seconds.
 A block that equals the old dump in ../fw counts as confirmed; any other block is read again until two reads agree.
 Afterwards the monitor needs its POWER CABLE unplugged for 10 seconds. The dump holds your serial number and probably keys: keep it private.
@@ -15,8 +16,7 @@ import fcntl, hashlib, json, os, shutil, signal, struct, subprocess, sys, time
 import lgflash as L
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'; SIZE, B = 0x1000000, 0x10000; NOTE = 'Unplug the POWER CABLE of the monitor for 10 seconds now.'
 def reference(model):
-    p = HERE + '../fw/%s 1.bin' % model.lower()
-    d = open(p, 'rb').read() if os.path.exists(p) else b''
+    import make_package; p = make_package.dump_file(model); d = open(p, 'rb').read() if p else b''
     return d if len(d) == SIZE else None
 def alive(m):
     """still in flash mode? Otherwise reads could return nonsense without any error"""
@@ -100,6 +100,7 @@ def main(a):
     want = a.pop(0).upper() if len(a) == 2 and a[0].upper() in L.PIDS.values() else None
     if len(a) != 1 or a[0].startswith('-') or a[0] == 'check' or a[0].upper() in L.PIDS.values(): print(__doc__); return 2
     if os.path.exists(a[0]): raise L.Err('%s exists already, nothing done' % a[0])
+    if os.path.dirname(os.path.abspath(a[0])) == os.path.abspath(HERE + '../fw'): os.makedirs(HERE + '../fw', exist_ok=True)
     if not os.path.isdir(os.path.dirname(os.path.abspath(a[0]))): raise L.Err('the folder for %s does not exist' % a[0])
     import patch; patch.apps_closed(); m = L.Monitor(L.Hid(want))
     try: i = m.info()
@@ -107,7 +108,7 @@ def main(a):
     L.show(i)
     if not i['model']: raise L.Err('this monitor or firmware is not known')
     if want and i['model'] != want: raise L.Err('the monitor says it is a %s, not a %s' % (i['model'], want))
-    print('Reads 16 MB, about %s. Read-only, but the monitor is in flash mode until its power cable is unplugged.' % ('2.5 hours' if i['model'] == '27GP950' else '50 minutes'))
+    print('Reads 16 MB, about %s. Read-only, but the monitor is in flash mode until its power cable is unplugged.' % {('27GP950', 1): '2.5 hours', ('27GP950', 0): '4 to 5 hours, the first dump is read twice', ('27GP95R', 1): '50 minutes'}.get((i['model'], reference(i['model']) is not None), '1.5 hours, the first dump is read twice'))
     if not yes:
         try: r = input('Press Enter to start, or type anything to stop: ')
         except EOFError: r = 'no'
