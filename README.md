@@ -175,6 +175,57 @@ About 1.5 KB more is for the additional DDC commands and the fade, in place of a
 The new firmware goes into the spare bank B. Every block is read back and compared, and only then is bank B selected.
 More in [`usb-update/README.md`](usb-update/README.md) and [`NOTES.md`](NOTES.md).
 
+## What is in a dump
+
+A dump is a complete copy of a memory chip. Each monitor has two:
+
+| Chip | Size | Dump | Job |
+|---|---|---|---|
+| **1: scaler** | 16 MB | `fw/27gp950 1.bin` | the monitor itself: picture, menu, brightness, settings. **The patch changes only this one**, and `dump_usb.py` reads it |
+| **2: video input** | 2 MB | `fw/27gp950 2.bin` | HDMI, DisplayPort and copy protection (HDCP). Never changed; read with a programmer |
+
+### Chip 1, from start to end
+
+| Address | What is there | Changed by the patch |
+|---|---|---|
+| `000000` | first code after power-on, standby controller, boot loader | no |
+| `010000` | **bank A:** the boot byte, which selects bank A or B, then the main program (compressed) | only the boot byte |
+| `1b0000` | 27GP95R: HDCP program, then the menu's pictures, fonts and texts. 27GP950: a copy of chip 2's firmware and leftovers of an update | no |
+| `800000` | **bank B:** place for a second main program, empty on a new 27GP95R. **The patched firmware goes here** | yes |
+| `9a0000` | 27GP950: HDCP program, pictures, fonts and texts of bank B, used by both banks | no |
+| `fd0000` | a table with unknown purpose. From here on the data belongs to this one monitor | no |
+| `ff0000` | colour calibration | no |
+| `ffc000` | settings and **serial number**, with a backup at `fff000` | no, the monitor writes them |
+| `ffe000` | secure store, probably **HDCP keys** | no |
+
+### Unpack it
+
+```
+node unpack.js "fw/27gp950 1.bin"      # into unpacked/, takes a second
+node pack.js                           # put it together again, into packed/
+```
+
+| In `unpacked/27gp950_1_scaler/` | What it is |
+|---|---|
+| `bank_a/`, `bank_b/` | the two firmware banks. The 27GP95R has no such folders, its files are directly in `27gp95r_1_scaler/` |
+| `.../main_app/main_app.bin` | **the main program**, unpacked, 3.4 MB: all functions of the monitor, the brightness table and LG's menu texts in many languages |
+| `.../main_app/strings.txt` | readable messages found in it, useful for finding your way around |
+| `.../main_app/edid/` | templates of the EDIDs: what the monitor tells the computer about its resolutions and refresh rates |
+| `.../resources/0134_...` to `0197_...` | 16 fonts of the menu: `glyphs.png` with all characters, `font.json` says which is which |
+| `.../resources/0819_...`, `081b_...` | 240 small pictures: menu icons, frames and the steps of the menu's animations, plus a few MStar demo pictures |
+| `.../resources/081a_...` | the UltraGear logo animation, 18 pictures |
+| `.../resources/081c_...` | a turning circle, 15 pictures |
+| `.../resources/0827_...` | `texts.json`: an English and Chinese sample menu of the chip maker MStar, apparently unused by LG |
+| `regions/` | every used part of the chip as raw bytes, named by address and purpose |
+| `edid/`, `info.json` | EDIDs found elsewhere on the chip, and what the unpacker found out |
+
+Chip 2 gives `edid/` (the EDIDs that DisplayPort and HDMI really use), `regions/` and `strings.txt`.
+
+**Changing something:** replace a PNG by one of the same size, or edit a file, then run `pack.js`. It writes only what differs and corrects the checksums. The rules are
+in [`NOTES.md`](NOTES.md). It works only with the original dumps it knows. Unpacking again overwrites your changes. `patch.py` does all this by itself.
+
+To read the program as code instead of bytes, use [`bin2src/`](bin2src/README.md).
+
 ## Folders
 
 | Path | Contents |
