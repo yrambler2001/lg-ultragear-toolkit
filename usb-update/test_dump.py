@@ -86,7 +86,7 @@ def case_refuse(t):
     assert 'unfinished file is from ' + MODEL in fails(L.Err, go, o, FO, ver=OTHER[1]); assert 'unfinished file is from' in fails(L.Err, go, o, ver=NEWVER); assert size(o + '.part') == 0x20000
     x = bytearray(open(o + '.part', 'rb').read()); x[-5] ^= 1; open(o + '.part', 'wb').write(x); assert 'differs from the monitor' in fails(L.Err, go, o)
     os.remove(o + '.part.json'); assert 'no valid' in fails(L.Err, go, o); open(o + '.part.json', 'w').write('{'); assert 'no valid' in fails(L.Err, go, o)
-    import fcntl; json.dump(dict(model=MODEL, version=list(VER)), open(o + '.part.json', 'w')); h = open(o + '.part', 'r+b'); fcntl.flock(h, fcntl.LOCK_EX); assert 'another run' in fails(L.Err, go, o); h.close()
+    import fcntl; json.dump(dict(model=MODEL, version=list(VER), spare_bank=2), open(o + '.part.json', 'w')); h = open(o + '.part', 'r+b'); fcntl.flock(h, fcntl.LOCK_EX); assert 'another run' in fails(L.Err, go, o); h.close()
     open(o, 'w').write('mine'); assert 'exists already' in fails(L.Err, go, o) and open(o).read() == 'mine'; return 'other monitor, other firmware, damaged or missing files, second run, existing output: all refused, nothing overwritten'
 def case_disk(t):
     o = t + '/a.bin'; u = D.shutil.disk_usage; D.shutil.disk_usage = lambda p: type('X', (), dict(free=1 << 20)); assert 'free disk space' in fails(L.Err, go, o); D.shutil.disk_usage = u

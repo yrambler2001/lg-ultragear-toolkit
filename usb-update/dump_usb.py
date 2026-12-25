@@ -58,7 +58,7 @@ def changes(d, ref, log=print):
     log('different from the old dump: ' + (', '.join('%06x-%06x' % (a, b - 1) for a, b in r) or 'nothing'))
 def dump(m, i, out, log=print):
     """returns the finished data. Anything that stops it leaves OUT.part for the next run"""
-    part, meta = out + '.part', out + '.part.json'; me = dict(model=i['model'], version=list(i['version']))
+    part, meta = out + '.part', out + '.part.json'; me = dict(model=i['model'], version=list(i['version']), spare_bank=i['spare_bank'])
     if os.path.exists(out): raise L.Err('%s exists already, nothing done' % out)
     f = os.fdopen(os.open(part, os.O_RDWR | os.O_CREAT, 0o600), 'r+b')
     try:

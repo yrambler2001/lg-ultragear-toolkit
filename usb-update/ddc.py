@@ -33,7 +33,7 @@ def monitors():
         if not s: return
         p = io.IORegistryEntryCreateCFProperty(s, k, None, 0); b = C.create_string_buffer(64)
         if p and cf.CFStringGetCString(p, b, 64, 0x08000100) and b.value == b'External': yield L.Monitor(AV(s))
-HAS_CMD = {(4, 14), (4, 11), (4, 15), (4, 8)}; NO_DARK = {(4, 15), (4, 8)}       # the first fade version: light command 1 means 0.4%, not dark
+OLD = {(4, 14), (4, 11), (4, 15), (4, 8)}; NO_DARK = {(4, 15), (4, 8)}; OFF = 65535       # OLD: our earlier versions, where E1 = level x current
 def send(m, code, v, wait=.2):
     q = bytes([0x51, 0x84, 3, code, v >> 8, v & 255]); c = 0x6e
     for x in q: c ^= x
@@ -51,6 +51,7 @@ def set_pair(m, l, n):
     """level and LED current at once, without a fade; (0, 0) = normal brightness"""
     if (l, n) != (0, 0) and not (20 <= l <= 255 and 0 <= n <= 255 and l * n <= TOP): raise L.Err('level 20-255, current 0-255, level x current at most %d' % TOP)
     put(m, PAIR, l << 8 | n)
+# --- only for the earlier versions of the firmware
 def set_dark(m, limit=6):
     if tuple(quick(m, 0xC9)) not in NO_DARK: put(m, LIGHT, 1); return 0      # the monitor does it all
     # first fade version: fade to the lowest light, then LED current 0
@@ -79,11 +80,18 @@ def position(v):
     lo, hi = 0.5, 100
     for _ in range(40): mid = (lo + hi) / 2; lo, hi = (mid, hi) if value(mid) < v else (lo, mid)
     return hi
-def set_light(m, p):
-    """the monitor fades to slider position p (0 to 100, decimals allowed) by itself; None = back to its own brightness"""
+def set_light_old(m, p):
     v = 0 if p is None else value(p)
     if v == 1: return set_dark(m)
     put(m, LIGHT, v); return v
+# ---
+def light_kind(m, version):
+    """how to talk to the light command: "new", "old" or None. The new firmware answers with the maximum 10000"""
+    quick(m, LIGHT); return 'new' if m.top == 10000 else 'old' if tuple(version) in OLD else None
+def set_light(m, p):
+    """the monitor fades to slider position p (0 to 100, decimals allowed) by itself; None = back to its own brightness"""
+    if p is not None and not 0 <= p <= 100: raise L.Err('light is 0 to 100, decimals allowed')
+    put(m, LIGHT, OFF if p is None else round(p * 100))
 def quick(m, code):
     """read with short waits; the normal waits only if that fails"""
     old, m.sleep = m.sleep, lambda t: time.sleep(t / 4)
@@ -100,14 +108,19 @@ def main(a):
         except L.Err as e: print('external monitor without a usable answer:', e); continue
         if not a:
             L.show(i); print('  brightness', m.vcp(0x10)[1])
-            if i['version'] in HAS_CMD: p, t = m.vcp(PAIR), m.vcp(LIGHT); print('  own control: ' + ('level %d, LED current %d' % p + (', light %.2f' % position(t[0] << 8 | t[1]) if any(t) else '') if p[0] else 'off'))
+            k = light_kind(m, i['version'])
+            if k:
+                p, t = m.vcp(PAIR), m.vcp(LIGHT); t = t[0] << 8 | t[1]; t = position(t) if k == 'old' and t else None if t in (0, OFF) and k == 'old' or t == OFF else t / 100
+                print('  own control: ' + ('level %d, LED current %d' % p + ('' if t is None else ', light %.2f' % t) if p[0] else 'off'))
         elif i['model'] != a[1]: continue
         elif a[0] == 'brightness': set_brightness(m, int(a[2])); print(a[1], 'brightness', m.vcp(0x10)[1])
         else:
-            if i['version'] not in HAS_CMD: raise L.Err('%s runs %d.%02d, this needs the FADE firmware' % (a[1], *i['version']))
+            k = light_kind(m, i['version'])
+            if not k: raise L.Err('the %s does not run the firmware with light control (patch.py --cmd)' % a[1])
+            light = set_light if k == 'new' else set_light_old
             if a[0] == 'pair': set_pair(m, int(a[2]), int(a[3])); print(a[1], 'level %s, current %s' % (a[2], a[3]))
-            elif a[2] == 'off': set_light(m, None); print(a[1], 'normal brightness')
-            else: v = set_light(m, float(a[2])); print(a[1], 'light %s' % a[2] if v else 'dark. Light again: ddc.py light %s off' % a[1])
+            elif a[2] == 'off': light(m, None); print(a[1], 'normal brightness')
+            else: light(m, float(a[2])); print(a[1], 'light %s' % a[2] if float(a[2]) else 'dark. Light again: ddc.py light %s off' % a[1])
         n += 1
     if not n: raise L.Err('no matching monitor')
 if __name__ == '__main__':

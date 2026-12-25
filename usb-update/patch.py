@@ -15,17 +15,15 @@ Every change to a monitor is explained first and must be confirmed by typing the
 import argparse, glob, os, subprocess, sys
 import lgflash as L
 HERE = os.path.dirname(os.path.abspath(__file__)) + '/'
-DIM = {'27GP95R': '4.12', '27GP950': '4.10'}
-FADE = {'27GP95R': '4.14', '27GP950': '4.11'}; FINE = {'27GP95R': '4.13', '27GP950': '4.09'}; STOCK = {'27GP95R': (4, 2), '27GP950': (4, 7)}
+STOCK = {'27GP95R': (4, 2), '27GP950': (4, 7)}
 APPS = 'BetterDisplay|OnScreen Control|MonitorControl'
 # mode: DIM, FINE or FADE
-def version(model, mode='DIM'): return {'DIM': DIM, 'FINE': FINE, 'FADE': FADE}[mode][model]
 def package(model, mode='DIM'):
     """finds or builds the package; load() checks it, including what the boot loader will read"""
-    pat = HERE + 'MODEL_%s_SV%s_*_MIN20_%s0.zip' % (model, version(model, mode), mode); f = glob.glob(pat)
+    pat = HERE + 'MODEL_%s_SV%d.%02d_*_MIN20_%s0.zip' % (model, *STOCK[model], mode); f = glob.glob(pat)
     if not f:
         print('building the package for the %s ...' % model, flush=True)
-        r = subprocess.run([sys.executable, HERE + 'make_package.py', model, '--level', '20', '--dim', '0', '--version', version(model, mode)] + {'DIM': [], 'FINE': ['--fine'], 'FADE': ['--fine', '--cmd']}[mode], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, HERE + 'make_package.py', model, '--level', '20', '--dim', '0'] + {'DIM': [], 'FINE': ['--fine'], 'FADE': ['--fine', '--cmd']}[mode], capture_output=True, text=True)
         f = glob.glob(pat)
         if r.returncode or not f: raise L.Err('building failed: ' + (r.stdout + r.stderr)[-500:])
     m, img, res = L.load(f[0]); assert m == model; return f[0], img, res
@@ -36,7 +34,7 @@ def apps_closed():
     if r: raise L.Err('close this first, it can disturb the update: ' + r)
 END = 'Now unplug the POWER CABLE of the monitor for 10 seconds (the power button is not enough).'
 def patch(m, i, ask=input, log=print, mode='DIM'):
-    model = i['model']; f, img, res = package(model, mode); v = tuple(map(int, version(model, mode).split('.')))
+    model = i['model']; f, img, res = package(model, mode)
     again = i['spare_bank'] == 1; tag = L.gate(i, model, res, 1 if again else 2)
     log('\nMonitor: %s, running %d.%02d\nPackage: %s' % (model, *i['version'], os.path.basename(f)))
     log('- The original firmware stays in bank A. The patched one goes to bank B, every block is verified.\n- Takes about %d minutes. Keep the Mac awake and do not touch the monitor or its cables.' % ((24 if again else 21) if model == '27GP950' else 12 if again else 8))
@@ -45,7 +43,7 @@ def patch(m, i, ask=input, log=print, mode='DIM'):
     confirm(model, ask)
     try: m.enter(); (L.rewrite if again else L.flash)(m, img, tag, log)
     finally: m.leave()
-    log('\nDone. %s\nAfterwards "python3 patch.py status" must say version (%d, %d).' % (END, *v))
+    log('\nDone. %s\nAfterwards "python3 patch.py status" must say "patched". The version number stays the original one.' % END)
 def restore(m, i, ask=input, log=print):
     if not i['model']: raise L.Err('unknown monitor')
     if i['spare_bank'] == 2: log('Bank A is selected already: nothing to do.'); return
@@ -62,7 +60,7 @@ def main(a):
     if a.what != 'status': apps_closed()
     m = L.Monitor(L.Hid()); i = m.info(); L.show(i)
     if not i['model']: raise L.Err('this firmware version is not supported')
-    print('firmware: ' + ('original' if i['version'] == STOCK[i['model']] else 'patched') + ', selected bank: ' + ('B' if i['spare_bank'] == 1 else 'A'))
+    print('firmware: ' + ('patched' if i['spare_bank'] == 1 else 'original') + (', with light control' if L.has_light(m) else '') + ', selected bank: ' + ('B' if i['spare_bank'] == 1 else 'A'))
     if a.what == 'status': return 0
     keep = subprocess.Popen(['caffeinate', '-dims', '-w', str(os.getpid())])
     try: (restore(m, i) if a.what == 'restore' else patch(m, i, mode=mode)); return 0

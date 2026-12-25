@@ -274,21 +274,22 @@ entry: panel type 5, LM270WR8-SSA1. The configuration word `0287` >> 7 = 5 selec
 - `make_package.py --dim K` replaces 26 bytes there (`2da63e` / `2da5f8`): current = K + 8 x brightness, at most 255.
 - With local dimming active the firmware itself can use 0 as the lowest level.
 - `--fine` uses current = brightness x brightness instead (255 from brightness 16). Starts and runs on the 27GP95R.
-- **Own DDC/CI commands (`--cmd`), on both monitors since 2026-12-24 (27GP95R 4.14, 27GP950 still the first version 4.08).** Command `52` is unchanged.
-  - **`E1` = light, the monitor fades by itself.** Value = level x current, 20 to 27795 (5100 = original minimum, 27795 = original SDR maximum); 1 to 19 = dark;
-    0 = fade back to normal brightness. Get returns the wanted value. (First version, 4.15 / 4.08: 1 to 19 count as 20.)
-  - `ddc.py light` converts its 0 to 100 into this value: exactly the slider's light at whole numbers (`slider()`), level and current in between for decimals.
+- **Own DDC/CI commands (`--cmd`), on both monitors since 2026-12-24 (27GP95R: current version; 27GP950: still the first one, 4.08).** Command `52` is unchanged.
+  - **`E1` = brightness with decimals, the monitor fades by itself.** 0 = dark, 1 to 10000 = 0.01 to 100.00, 65535 = fade back to normal brightness; anything else is
+    ignored. At whole numbers exactly the slider's light, in between level and current in between (`light` and `level` in `cmd_code`). Get returns the wanted value
+    (65535 when off) with the maximum 10000; other firmware answers "unknown" with 65535, so this tells whether the patch runs.
+  - The version number stays LG's (4.02 / 4.07). Earlier versions reported 4.08 to 4.15 and took E1 = level x current (20 to 27795, 0 = normal); `ddc.py` still knows them.
   - `E0` = both numbers at once without a fade: level x 256 + LED current, 0 = normal brightness. Get returns what is shown now, so it can be used to watch a fade.
   - Values above the SDR maximum are ignored. Zones the firmware switched off stay off. All forgotten when the power goes.
   - **Why a fade:** the backlight update runs every 20 ms and sends one number per run, level first. When both change at once, new level x old current is lit
     for 20 ms (100% -> 1% passed through 255%). The fade changes only one number per update, about 1/16 of the light per step.
-  - **Which pair (27GP95R 4.14 / 27GP950 4.11, the owner's idea):** from 5100 up the current is full (243 to 255, trimmed for values between two levels) and the level
+  - **Which pair (the owner's idea):** from light 5100 (level x current) up the current is full (243 to 255, trimmed for values between two levels) and the level
     does the rest, like the original. Below, the level is 20 (up to 39 at very low light) and the current does the rest. So both numbers normally move in the same
     direction, one after the other, and `off` needs no detour: the firmware's own pairs lie on the same line.
   - Simulated against the first version: wrong-way movement over 5% on `off` 0.7% of cases instead of 58%; on other changes 3% instead of 0.6%, nearly all of them
     below 2% light; the same value ends on the same pair (first version: up to 30 different ones). Price: about 850 different values, steps up to 5% below 20%.
-  - The code (1164 bytes, `cmd_code` in `make_package.py`) replaces an unused menu page at `2c19fa` (27GP95R) / `2c19ac` (27GP950); the 5 calls of the
-    original Set, Get and "send to LED driver" functions go through it. RAM: `53e71e` and `53f564`-`53f56f` / `54076e` and `5415b4`-`5415bf`, used by nothing else, cleared at every start.
+  - The code (1466 bytes, `cmd_code` in `make_package.py`) replaces an unused menu page at `2c19fa` (27GP95R) / `2c19ac` (27GP950); the 5 calls of the
+    original Set, Get and "send to LED driver" functions go through it. RAM: `53e71e` and `53f564`-`53f571` / `54076e` and `5415b4`-`5415c1`, used by nothing else, cleared at every start.
   - Still unused as Set and Get codes on both models: `E3 EC ED EE F1 F2 F3 FC FD FF`.
 - **The LED driver link is 8-bit.** `FUN_00242906` (27GP95R) sends only the low byte of each number, 30 bytes per packet, so a larger current
   number could not work. The driver reads message types 0/1 back as 12-bit, 16 x the byte, so it may be finer inside. Level and current should

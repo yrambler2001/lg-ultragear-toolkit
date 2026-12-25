@@ -16,12 +16,12 @@ firmware dumps and rescue. Not made or supported by LG. "UltraGear" is a tradema
 | | 27GP95R | 27GP950 |
 |---|---|---|
 | Original firmware | 4.02 | 4.07 |
-| Installed now (`--cmd`), works | 4.14 (current version) | 4.08 (first version) |
-| Current version of the patch | 4.14 | 4.11 |
+| Version shown with the patch | 4.02, as original | 4.07, as original |
+| On the author's monitors | current patch | an earlier version of it (shows 4.08) |
 | Time to write over USB | 8 to 12 minutes | 21 to 24 minutes |
 | Rescue with an RP2040 | worked | not supported yet |
 
-The numbers differ only because the tools tell the models apart by version. The first version (4.15 / 4.08) picks level and current differently and has a slight ripple on `off`; `ddc.py` works with both.
+The patch keeps LG's version number. `patch.py status` asks the monitor itself whether it is patched.
 
 ## Install the patch
 
@@ -35,7 +35,7 @@ python3 patch.py --cmd         # install
 
 1. Connect one monitor by USB **and** video. Close BetterDisplay and LG OnScreen Control, keep the Mac on power.
 2. Run the command and type the model name to confirm. Do not touch the monitor or its cables until it is done.
-3. Unplug the monitor's **power cable** for 10 seconds (the power button is not enough). `patch.py status` must then show the new version.
+3. Unplug the monitor's **power cable** for 10 seconds (the power button is not enough). `patch.py status` must then say "patched".
 
 | Command | Brightness in the monitor's menu | Light control from the Mac |
 |---|---|---|
@@ -71,7 +71,7 @@ python3 ddc.py light 27GP950 off     # back to the brightness of the monitor's m
 - From very low light the first steps up are visible, because the LED current can only be 1, 2, 3 and so on there. Everything between 0 and 1 is the darkest light.
 - `ddc.py pair MODEL LEVEL CURRENT` sets the two raw numbers directly, without a fade.
 
-For your own programs: DDC/CI command `E1` = light (5100 = original minimum, at most 27795, 1 to 19 = dark, 0 = off; the first version has no dark), `E0` = level x 256 + LED current; current 0 is dark.
+For your own programs: DDC/CI command `E1` = brightness x 100 (1050 = 10.5; 0 = dark, 10000 = maximum, 65535 = off), `E0` = level x 256 + LED current. A Get of `E1` with the maximum 10000 means the patch is there.
 
 ## Dump the firmware over USB
 
@@ -92,7 +92,7 @@ Tested on a simulated monitor with faults, **not yet on a real one**.
 
 Light = backlight level x LED current. The original always uses full current (255) and lowers only the level, and below about 17-19 the level has no
 effect. `ddc.py light` does the same from 100% up; below that the level stays at its minimum (20 to 40) and only the current goes down. The patch also lowers the current: brightness x brightness with `--cmd` and `--fine`, 8 x brightness otherwise, at most 255.
-That part is 26 bytes of code. `--cmd` adds about 1 KB for the two DDC commands and the fade, in place of an unused menu page.
+That part is 26 bytes of code. `--cmd` adds about 1.5 KB for the two DDC commands and the fade, in place of an unused menu page.
 
 The new firmware goes into the spare bank B. Every block is read back and compared, and only then is bank B selected.
 More in [`usb-update/README.md`](usb-update/README.md) and [`NOTES.md`](NOTES.md).

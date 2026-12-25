@@ -13,6 +13,6 @@ for k, dump, v0, model, b0, b1 in (('95', '27gp95r 1.bin', (4, 2), '27GP95R', 0,
     P.patch(m, m.info(), say, q); img = P.package(model)[1]; same = lambda: s.f[:0x10000] == F[:0x10000] and s.f[0x11000:T.A] == F[0x11000:T.A] and s.f[T.B:] == F[T.B:]
     assert s.f[T.A:T.B] == img[0x10000:0x1b0000] and s.f[0x10000] == b1 and same()
     def cycle(ver): global s, m; s = T.Sim(s.f, ver); m = L.Monitor(s, lambda t: None)      # power cable off and on
-    cycle(tuple(map(int, P.version(model).split('.'))))
+    cycle(v0)
     P.patch(m, m.info(), say, q, mode='FADE'); assert s.f[T.A:T.B] == P.package(model, 'FADE')[1][0x10000:0x1b0000] and s.f[0x10000] == b1 and same()
-    cycle(tuple(map(int, P.version(model, 'FADE').split('.')))); P.restore(m, m.info(), say, q); assert s.f[0x10000] == b0 and same(); print('PASS', model, 'refused without the model name, patched, patched again with other settings, restored; bank A never changed')
+    cycle(v0); P.restore(m, m.info(), say, q); assert s.f[0x10000] == b0 and same(); print('PASS', model, 'refused without the model name, patched, patched again with other settings, restored; bank A never changed')

@@ -14,7 +14,7 @@ It never writes 000000-010000, and touches 010000 (the boot byte) only after eve
 import ctypes as C, os, random, struct, subprocess, sys, tempfile, time, zlib
 VID, PIDS, PAGE = 0x043e, {0x9a39: '27GP95R', 0x9a8a: '27GP950'}, 0xff00      # (the 27GP950 has a second interface, page ff01, not used)
 MODELS = {(4, 7): ('27GP950', '2.0c'), (4, 2): ('27GP95R', '1.00'),
-          **{(4, v): ('27GP950', '2.0c') for v in range(8, 12)}, **{(4, v): ('27GP95R', '1.00') for v in range(12, 16)}}   # versions of our own builds
+          **{(4, v): ('27GP950', '2.0c') for v in range(8, 12)}, **{(4, v): ('27GP95R', '1.00') for v in range(12, 16)}}   # versions of our earlier builds; now they report the original version
 BLOCK, NBLOCKS, BANK_B, BOOT = 0x10000, 26, 0x800000, 0x10000
 class Err(Exception): pass
 
@@ -68,6 +68,9 @@ class Hid:
                     return r[4:4 + n]
         raise Err('no answer from the USB bridge')
 
+def has_light(m):
+    """does it run the patch with our DDC commands? Its answer to E1 has the maximum 10000; without them the command is unknown"""
+    m.vcp(0xE1); return m.top == 10000
 class Monitor:
     def __init__(self, bus, sleep=time.sleep): self.b, self.sleep, self.isp, self.trace = bus, sleep, False, []
     # --- normal DDC/CI Get
@@ -81,7 +84,7 @@ class Monitor:
             except Err as e: last = str(e); continue
             x = 0x50
             for y in r[:10]: x ^= y
-            if x == r[10] and r[2] == 2 and r[4] == code: return r[8], r[9]
+            if x == r[10] and r[2] == 2 and r[4] == code: self.top = r[6] << 8 | r[7]; return r[8], r[9]
             last = r.hex(); self.sleep(.3)
         raise Err('no valid answer to DDC request %02X (%s)' % (code, last))
     def info(self):

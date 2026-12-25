@@ -8,6 +8,7 @@
                                                                 full brightness from about 32% up
                                                                 add --fine: LED current = brightness x brightness, finer steps near 0
                                                                 add --fine --cmd (needs --dim 0): also adds DDC commands E0 and E1, see ddc.py light
+                                                                without --version the monitor keeps reporting the original version
   python3 make_package.py 27GP95R --level 5 --current 64        test: also lower the driver's second value (likely LED
                                                                 current, stock 255) at every brightness
   python3 make_package.py 27GP95R --flat --version 4.15         test: 0-100% almost the same level
@@ -39,10 +40,11 @@ def dim_code(pc, get, k, fine=False):
         bytes.fromhex('f94b021c')])                                              # sb     0x21c,r11,r10      as before
 # --- the custom DDC command E0 (--cmd): level and LED current in one 16-bit number, level x 256 + current. 0 = normal brightness.
 # work = "send to the LED driver" function that runs on every backlight update, room = a menu page that nothing in the firmware uses,
-# var = two bytes of RAM that nothing else uses, cleared at every start; st = 12 more
-# --- E1: light value level x current (5100 = original minimum), the monitor fades there by itself. 0 = fade back to normal brightness, 1 to 19 = dark.
+# var = two bytes of RAM that nothing else uses, cleared at every start; st = 14 more
+# --- E1: brightness with decimals, 0 (dark) to 10000 (100.00), same light as the slider at whole numbers; the monitor fades there by itself.
+# 65535 = fade back to normal brightness. Get answers with maximum 10000, which is how the tools recognise this firmware.
 # One update (20 ms) sends only one number to the LED driver, so the fade changes only one of the two per update.
-CMD, FADE, MAX = 0xe0, 0xe1, 109 * 255                  # level x current may not exceed the original SDR maximum
+CMD, FADE, MAX, OFF = 0xe0, 0xe1, 109 * 255, 0xffff                  # level x current may not exceed the original SDR maximum
 X = {'27GP95R': dict(set=0x2a1b0e, get=0x2a203d, sum=0x2a0a1a, work=0x2dc623, room=0x2c19fa, size=1714, var=0x53e71e, st=0x53f564),
      '27GP950': dict(set=0x2a1ab6, get=0x2a1fe5, sum=0x2a09c2, work=0x2dc5dd, room=0x2c19ac, size=1714, var=0x54076e, st=0x5415b4)}
 class Asm:
@@ -68,6 +70,7 @@ class Asm:
     def slli(s, d, a, i): s.r3(0x13, d, a, i << 3)
     def srli(s, d, a, i): s.r3(0x13, d, a, i << 3 | 1)
     def addi(s, d, a, i): s.r3(7, d, a, i & 255)
+    def addl(s, d, a, i): s.r4(0x3f, d, a, i)
     def add(s, d, a): s.r2(0x23, d, a)
     def mov(s, d, a): s.r2(0x22, d, a)
     def movi(s, d, i): s.r2(0x26, d, i)
@@ -89,7 +92,7 @@ class Asm:
     def code(s): return b''.join(f(pc).to_bytes(n, 'big') for pc, n, f in s.items)
 def cmd_code(x):
     a = Asm(x['room']); hi, lo = x['var'] + 0x8000 >> 16, x['var'] & 0xffff; assert lo % 2 == 0 and x['st'] % 4 == 0
-    T, A, PEND, PH, I = 0, 2, 4, 6, 8                                                  # st: wanted light, 0 off / 1 new / 2 running, next current, light now
+    T, A, PEND, PH, I, POS = 0, 2, 4, 6, 8, 12                                                  # st: wanted light, 0 off / 1 new / 2 running, next current, light now
     a.movi(3, 0); a.ret()                                                       # the unused page itself, now does nothing
     a.at('set')                                                                 # r3 = message: [3] code, [4] high byte, [5] low byte
     a.lbz(7, 3, 3); a.ori(6, 0, CMD); a.beq(7, 6, 'pair'); a.ori(6, 0, FADE); a.beq(7, 6, 'light'); a.j(x['set'])
@@ -97,16 +100,33 @@ def cmd_code(x):
     a.lbz(6, 4, 3); a.lbz(5, 5, 3); a.mul(7, 6, 5); a.ori(4, 0, MAX); a.bgtu(7, 4, 'setend')      # too bright: ignore
     a.slli(6, 6, 8); a.add(6, 5); a.addr(4, x['st']); a.sh(A, 4, 0); a.movhi(7, hi); a.sh(lo, 7, 6)   # one 16-bit store, so both always belong together
     a.at('setend'); a.ret()
+    a.at('level')                                                               # r3 = whole slider position -> r3 = level, rounded like the original firmware
+    a.ori(4, 0, 255); a.mul(3, 3, 4); a.addi(3, 3, 51); a.ori(5, 0, 100); a.divu(3, 3, 5); a.ori(5, 0, 1000); a.mul(3, 3, 5); a.addl(3, 3, 128); a.divu(3, 3, 4)
+    a.ori(4, 0, 300); a.bleu(4, 3, 'lv2'); a.ori(5, 0, 30); a.mul(3, 3, 5); a.addl(3, 3, 151); a.divu(3, 3, 4); a.addi(3, 3, 20); a.ret()
+    a.at('lv2'); a.ori(5, 0, 800); a.bleu(5, 3, 'lv3'); a.sub(3, 3, 4); a.ori(5, 0, 45); a.mul(3, 3, 5); a.addl(3, 3, 251); a.ori(5, 0, 500); a.divu(3, 3, 5); a.addi(3, 3, 50); a.ret()
+    a.at('lv3'); a.sub(3, 3, 5); a.ori(5, 0, 14); a.mul(3, 3, 5); a.addi(3, 3, 101); a.ori(5, 0, 200); a.divu(3, 3, 5); a.addi(3, 3, 95); a.ret()
     a.at('light')
-    a.lbz(6, 4, 3); a.lbz(5, 5, 3); a.slli(6, 6, 8); a.add(6, 5); a.ori(4, 0, MAX); a.bgtu(6, 4, 'setend')
-    a.addr(4, x['st']); a.sh(T, 4, 6); a.ori(5, 0, 1); a.sh(A, 4, 5); a.ret()
+    a.lbz(6, 4, 3); a.lbz(5, 5, 3); a.slli(6, 6, 8); a.add(6, 5); a.movi(3, 0); a.ori(4, 0, OFF); a.beq(6, 4, 'lset')
+    a.ori(4, 0, 10000); a.bgtu(6, 4, 'setend'); a.movi(3, 1); a.beq(6, 0, 'lset')
+    a.addi(1, 1, -20)
+    for k, q in enumerate((9, 10, 11, 12)): a.sw(4 * k, 1, q)
+    a.mov(10, 6); a.ori(4, 0, 100); a.divu(11, 6, 4); a.ori(5, 0, 99); a.bleu(11, 5, 'b1'); a.mov(11, 5)
+    a.at('b1'); a.mov(3, 11); a.jal(a.lab['level']); a.mov(12, 3); a.mov(3, 11); a.addi(3, 3, 1); a.jal(a.lab['level'])
+    a.sub(3, 3, 12); a.ori(4, 0, 100); a.mul(5, 11, 4); a.sub(5, 10, 5); a.mul(3, 3, 5); a.mul(12, 12, 4); a.add(3, 12)       # r3 = 100 x level
+    a.mov(5, 10); a.ori(4, 0, 1600); a.bleu(5, 4, 'b0'); a.mov(5, 4)
+    a.at('b0'); a.mul(5, 5, 5); a.slli(5, 5, 8); a.ori(4, 0, 10000); a.divu(5, 5, 4); a.ori(4, 0, 65280); a.bleu(5, 4, 'b2'); a.mov(5, 4)       # r5 = 256 x current
+    a.at('b2'); a.mul(3, 3, 5); a.addl(3, 3, 12800); a.ori(4, 0, 25600); a.divu(3, 3, 4); a.ori(4, 0, 20); a.bleu(4, 3, 'b3'); a.mov(3, 4)
+    a.at('b3'); a.mov(6, 10)
+    for k, q in enumerate((9, 10, 11, 12)): a.lwz(q, 4 * k, 1)
+    a.addi(1, 1, 20)
+    a.at('lset'); a.addr(4, x['st']); a.sh(POS, 4, 6); a.sh(T, 4, 3); a.ori(5, 0, 1); a.sh(A, 4, 5); a.ret()                      # T = light to reach, 1 = dark, 0 = normal
     a.at('get')                                                                 # r3 = message, r4 = answer; returns its length like the original
     a.lbz(7, 3, 3); a.ori(6, 0, CMD); a.beq(7, 6, 'gpair'); a.ori(6, 0, FADE); a.beq(7, 6, 'glight'); a.j(x['get'])
-    a.at('gpair'); a.movhi(7, hi); a.lhz(7, lo, 7); a.beq(0, 0, 'mine')
-    a.at('glight'); a.addr(6, x['st']); a.lhz(7, A, 6); a.beqz(7, 'mine'); a.lhz(7, T, 6)
-    a.at('mine'); a.addi(1, 1, -12); a.sw(8, 1, 7); a.sw(4, 1, 9); a.sw(0, 1, 10); a.mov(10, 4); a.jal(x['get'])      # answers "unknown code"
-    a.sb(3, 10, 0); a.lwz(7, 8, 1); a.sb(9, 10, 7); a.srli(7, 7, 8); a.sb(8, 10, 7)
-    a.mov(3, 10); a.jal(x['sum']); a.sb(10, 10, 3); a.ori(3, 0, 8); a.lwz(10, 0, 1); a.lwz(9, 4, 1); a.addi(1, 1, 12); a.ret()
+    a.at('gpair'); a.movhi(7, hi); a.lhz(7, lo, 7); a.ori(6, 0, OFF); a.beq(0, 0, 'mine')
+    a.at('glight'); a.addr(5, x['st']); a.ori(7, 0, OFF); a.ori(6, 0, 10000); a.lhz(8, A, 5); a.beqz(8, 'mine'); a.lhz(7, POS, 5)
+    a.at('mine'); a.addi(1, 1, -16); a.sw(8, 1, 7); a.sw(12, 1, 6); a.sw(4, 1, 9); a.sw(0, 1, 10); a.mov(10, 4); a.jal(x['get'])      # answers "unknown code"
+    a.sb(3, 10, 0); a.lwz(7, 8, 1); a.sb(9, 10, 7); a.srli(7, 7, 8); a.sb(8, 10, 7); a.lwz(6, 12, 1); a.sb(7, 10, 6); a.srli(6, 6, 8); a.sb(6, 10, 6)     # value and maximum
+    a.mov(3, 10); a.jal(x['sum']); a.sb(10, 10, 3); a.ori(3, 0, 8); a.lwz(10, 0, 1); a.lwz(9, 4, 1); a.addi(1, 1, 16); a.ret()
     a.at('work')                                                                # r3 = work area
     a.addr(4, x['st']); a.lhz(7, A, 4); a.bne(7, 0, 'fade')
     a.movhi(7, hi); a.lhz(5, lo, 7); a.srli(6, 5, 8); a.beq(6, 0, 'oldwork')    # r6 = level, 0 = command not in use
@@ -233,7 +253,7 @@ def main():
     if a.cmd and not (a.fine and a.dim == 0): raise L.Err('--cmd needs --dim 0 --fine')
     stock = glob.glob(HERE + '/MODEL_%s_*STOCK*.zip' % a.model)
     if len(stock) != 1: raise L.Err('need exactly one stock package for the ' + a.model)
-    tag = 'FLATTEST' if a.flat else 'MIN%d' % (a.level if a.level is not None else a.curve[0]) + ('' if a.current is None else '_CUR%d' % a.current) + ('' if a.dim is None else '_%s%d' % ('FADE' if a.cmd else 'FINE' if a.fine else 'DIM', a.dim)); v = a.version or '4.%02d' % (m['minor'] + 1)
+    tag = 'FLATTEST' if a.flat else 'MIN%d' % (a.level if a.level is not None else a.curve[0]) + ('' if a.current is None else '_CUR%d' % a.current) + ('' if a.dim is None else '_%s%d' % ('FADE' if a.cmd else 'FINE' if a.fine else 'DIM', a.dim)); v = a.version or '4.%02d' % m['minor']
     out = a.out or '%s/MODEL_%s_%s_%s.zip' % (HERE, a.model, m['pack'].format(v=v), tag)
     if os.path.exists(out): raise L.Err('already exists: ' + out)
     _, img, _ = L.load(stock[0]); pw = a.model + '!LGdasusodkug!@#'

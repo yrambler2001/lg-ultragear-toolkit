@@ -33,7 +33,7 @@ class Cpu:
                 else: R[d] = {0x30: lambda: (w >> 5 & 0xffff) << 16, 0x32: lambda: R[a] | i, 0x3f: lambda: ad, 0x3c: lambda: s.r(ad, 1), 0x3a: lambda: s.r(ad, 2)}[t]() & MASK
             pc = nx
         raise AssertionError('endless loop')
-VER = {'27GP95R': '4.14', '27GP950': '4.11'}
+VER = {'27GP95R': '4.02', '27GP950': '4.07'}
 @functools.cache
 def firmware(model): return L.app(L.load(glob.glob(HERE + 'MODEL_%s_SV%s_*_FADE0.zip' % (model, VER[model]))[0])[1])
 class Mon:
@@ -72,6 +72,11 @@ class Mon:
         c.run(s.lab['get'], [s.MSG, s.OUT], {s.x['get']: orig, s.x['sum']: csum}); s.out = bytes(c.r(s.OUT + k, 1) for k in range(11))
     def read(s, a, n): s.update(); return s.out[:n]
 light = lambda p: p[0] * p[1]
+def ref(p):
+    """light (level x current) for E1 = p, 100 per slider step"""
+    if not p: return 1
+    b = min(99, p // 100); (l0, _), (l1, _) = ddc.slider(b), ddc.slider(b + 1)
+    return max(20, ((100 * l0 + (l1 - l0) * (p - 100 * b)) * min(65280, min(p, 1600) ** 2 * 256 // 10000) + 12800) // 25600)
 def check(model):
     t = [0.]; ddc.time = type('T', (), dict(time=staticmethod(lambda: t[0]), sleep=staticmethod(lambda x: t.__setitem__(0, t[0] + x)))); n = 0
     for lose in (False, True):
@@ -79,17 +84,22 @@ def check(model):
             for first in (None, 0, .5, 1.2, 2.9, 5, 8.6, 100):
                 s = Mon(model, bright, lose); m = L.Monitor(s, ddc.time.sleep); settle = s.settle
                 if first is not None: ddc.set_light(m, first); settle()
-                a = light(s.shown); s.seen = [s.shown]; assert ddc.set_light(m, 0) == 0; settle(); v = [light(p) for p in s.seen]
+                a = light(s.shown); s.seen = [s.shown]; ddc.set_light(m, 0); settle(); v = [light(p) for p in s.seen]
                 assert s.shown == (20, 0) and max(v) <= a * 1.07 and tuple(m.vcp(ddc.PAIR)) == (20, 0), (bright, first, s.shown, a, max(v))      # dark, and never brighter on the way
                 s.seen = []; ddc.set_light(m, 0); s.b = 50; settle(20); assert all(light(p) == 0 for p in s.seen); s.b = bright        # again, and menu changes: stays dark
-                s.seen = [s.shown]; ddc.set_light(m, 1.9); settle(); assert abs(light(s.shown) / ddc.value(1.9) - 1) < .05 and max(map(light, s.seen)) <= ddc.value(1.9) * 1.07
+                s.seen = [s.shown]; ddc.set_light(m, 1.9); settle(); assert abs(light(s.shown) / ref(190) - 1) < .05 and max(map(light, s.seen)) <= ref(190) * 1.07
                 ddc.set_light(m, 0); settle(); assert light(s.shown) == 0; ddc.set_light(m, None); settle(); assert s.shown == s.normal() and tuple(m.vcp(ddc.PAIR)) == (0, 0); n += 1
     for bad in (-1, -.01, 100.01, 545, float('nan'), float('inf')):
         try: ddc.set_light(m, bad); raise AssertionError(bad)
         except L.Err: pass
-    # same light as the monitor's own slider at every whole number, and always brighter in between
-    for b in range(1, 101): s = Mon(model, b); assert ddc.value(b) == light(s.normal()) == light(ddc.slider(b)), b
-    v = [ddc.value(k / 200) for k in range(20001)]; assert v[0] == 1 and v[1] == 20 and v[-1] == ddc.TOP and all(x <= y for x, y in zip(v, v[1:])) and all(abs(ddc.value(ddc.position(x)) - x) <= 1 for x in range(20, ddc.TOP, 41))
+    # the firmware's own conversion: same light as the slider at every whole number, never darker for a higher value; everything else is ignored
+    s = Mon(model, 50); c, st = s.c, s.x['st']; v = []
+    for p in (*range(10001), 10001, 20000, 65534, 65535):
+        for k, y in enumerate((0x51, 0x84, 3, 0xe1, p >> 8, p & 255)): c.w(s.MSG + k, y, 1)
+        c.w(st, 7777, 2); c.run(s.lab['set'], [s.MSG], {}); v.append(c.r(st, 2)); assert p > 10000 or v[p] == ref(p), p
+    assert v[10001:] == [7777, 7777, 7777, 0] and v[0] == 1 and v[1] == 20 and v[10000] == ddc.TOP and all(x <= y for x, y in zip(v, v[1:10001]))
+    for b in range(1, 101): s.b = b; assert v[100 * b] == light(s.normal()), b
+    assert ddc.light_kind(L.Monitor(s, ddc.time.sleep), (4, 2)) == 'new' and all(abs(ddc.value(k / 100) - v[k]) <= 1 + v[k] / 200 for k in range(100, 10001))
     print('PASS %s: %d starting points: light 0 is dark without a flash, also with lost messages; stays dark; other values and off work afterwards' % (model, n))
 if __name__ == '__main__':
     for x in sys.argv[1:] or ('27GP950', '27GP95R'): check(x)
